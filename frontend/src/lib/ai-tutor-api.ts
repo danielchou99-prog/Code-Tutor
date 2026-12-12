@@ -25,13 +25,16 @@ export type AiTutorRequest = {
   judgeSummary?: SanitizedJudgeSummary | null;
 };
 
+/** Thrown before any request is sent, so the caller can show the message in the interface language. */
+export class AiTutorSignInRequiredError extends Error {}
+
 export async function streamAiTutor(
   request: AiTutorRequest,
   onChunk: (chunk: string) => void,
   signal: AbortSignal,
 ): Promise<void> {
   const accessToken = await getAccessToken();
-  if (!accessToken) throw new Error("Sign in before using AI Tutor.");
+  if (!accessToken) throw new AiTutorSignInRequiredError();
 
   const response = await fetch(`${getApiUrl()}/api/ai/tutor`, {
     method: "POST",

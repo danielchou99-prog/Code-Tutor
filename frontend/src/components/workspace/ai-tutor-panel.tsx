@@ -2,7 +2,7 @@
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
-import { streamAiTutor, type AiTutorAction, type SanitizedJudgeSummary } from "@/lib/ai-tutor-api";
+import { AiTutorSignInRequiredError, streamAiTutor, type AiTutorAction, type SanitizedJudgeSummary } from "@/lib/ai-tutor-api";
 import { useAuth } from "@/lib/auth-context";
 import { useLanguage } from "@/lib/language-context";
 import type { ProgrammingLanguage } from "@/lib/file-items";
@@ -135,9 +135,11 @@ export function AiTutorPanel({ code, errorOutput, judgeSummary = null, onClose, 
       const stopped = requestError instanceof Error && requestError.name === "AbortError";
       const message = stopped
         ? (t("thisResponseWasStopped"))
-        : requestError instanceof Error
-          ? requestError.message
-          : (t("aiTutorIsTemporarilyUnavailable"));
+        : requestError instanceof AiTutorSignInRequiredError
+          ? t("signInToUseAiTutor")
+          : requestError instanceof Error
+            ? requestError.message
+            : (t("aiTutorIsTemporarilyUnavailable"));
       setMessages((current) => current.map((item) =>
         item.id === assistantId && !item.content ? { ...item, content: message } : item,
       ));

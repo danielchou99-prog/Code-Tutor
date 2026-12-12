@@ -61,7 +61,13 @@ button {
   border-color: rgba(45, 78, 108, 0.2) !important;
 }
 
+[data-code-tutor-theme="light"] [class~="bg-slate-800"],
+[data-code-tutor-theme="light"] [class~="bg-slate-800/80"] {
+  background-color: rgba(30, 64, 96, 0.1) !important;
+}
+
 [data-code-tutor-theme="light"] [class~="text-white"],
+[data-code-tutor-theme="light"] [class~="text-slate-100"],
 [data-code-tutor-theme="light"] [class~="text-slate-200"] {
   color: #142b40 !important;
 }
@@ -80,13 +86,67 @@ button {
 }
 
 [data-code-tutor-theme="light"] [class~="text-slate-700"] {
-  color: #94a3b8 !important;
+  color: #718096 !important;
 }
 
-[data-code-tutor-theme="light"] [class~="text-cyan-100"],
-[data-code-tutor-theme="light"] [class~="text-cyan-200"],
-[data-code-tutor-theme="light"] [class~="text-cyan-300"] {
+/* Pale accent text is meant for dark surfaces; each opacity variant is its own
+   class, so it has to be listed to get a readable shade on light ones. */
+[data-code-tutor-theme="light"] :is(
+  [class~="text-cyan-100"], [class~="text-cyan-200"], [class~="text-cyan-300"],
+  [class~="text-cyan-200/65"], [class~="text-cyan-200/70"], [class~="text-cyan-200/75"],
+  [class~="text-cyan-300/65"], [class~="text-cyan-300/70"], [class~="text-cyan-300/75"],
+  [class~="text-cyan-300/80"], [class~="text-cyan-300/90"]
+) {
   color: #0e7490 !important;
+}
+
+[data-code-tutor-theme="light"] :is(
+  [class~="text-emerald-300"], [class~="text-emerald-300/75"], [class~="text-emerald-300/80"]
+) {
+  color: #047857 !important;
+}
+
+[data-code-tutor-theme="light"] :is(
+  [class~="text-amber-100/75"], [class~="text-amber-200"], [class~="text-amber-200/50"],
+  [class~="text-amber-200/65"], [class~="text-amber-200/80"], [class~="text-amber-300"]
+) {
+  color: #92400e !important;
+}
+
+[data-code-tutor-theme="light"] :is(
+  [class~="text-rose-200"], [class~="text-rose-300"], [class~="text-rose-300/90"], [class~="text-rose-400"]
+) {
+  color: #be123c !important;
+}
+
+[data-code-tutor-theme="light"] [class~="text-rose-300/35"] {
+  color: rgba(190, 18, 60, 0.55) !important;
+}
+
+[data-code-tutor-theme="light"] :is([class~="text-violet-200"], [class~="text-violet-300"]) {
+  color: #6d28d9 !important;
+}
+
+[data-code-tutor-theme="light"] [class~="text-fuchsia-300"] {
+  color: #a21caf !important;
+}
+
+[data-code-tutor-theme="light"] :is(
+  [class~="hover:text-white"], [class~="hover:text-slate-200"], [class~="hover:text-slate-300"]
+):hover {
+  color: #142b40 !important;
+}
+
+[data-code-tutor-theme="light"] :is(
+  [class~="hover:text-cyan-100"], [class~="hover:text-cyan-200"], [class~="hover:text-cyan-300"]
+):hover {
+  color: #155e75 !important;
+}
+
+[data-code-tutor-theme="light"] :is(
+  [class~="hover:text-rose-100"], [class~="hover:text-rose-200"], [class~="hover:text-rose-300"]
+):hover {
+  color: #9f1239 !important;
 }
 
 [data-code-tutor-theme="light"] ::-webkit-scrollbar-thumb {
