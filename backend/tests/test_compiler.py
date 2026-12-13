@@ -1,12 +1,16 @@
+import json
 import subprocess
-import base64
 import os
 from pathlib import Path
 
+import pytest
+
 from app.compiler import (
     COMPILE_ERROR_MARKER,
+    SUPERVISOR_PATH,
     TIMEOUT_MARKER,
     TRUNCATED_MARKER,
+    CompilerUnavailable,
     DockerCompiler,
 )
 from app.config import Settings
@@ -17,40 +21,50 @@ def compiler() -> DockerCompiler:
     return DockerCompiler(Settings())
 
 
+def batch_report(*rows: dict[str, object]) -> subprocess.CompletedProcess[str]:
+    results = [
+        {"status": "accepted", "stdout": "", "stderr": "", "exit_code": 0, "truncated": False, "peak_memory_kb": 0, "duration_ms": 1, **row}
+        for row in rows
+    ]
+    return subprocess.CompletedProcess([], 0, stdout=json.dumps({"compile_error": None, "results": results}), stderr="")
+
+
 def test_batch_response_parser_preserves_order_and_status() -> None:
-    first_stdout = base64.b64encode(b"first\n").decode("ascii")
-    second_stderr = base64.b64encode(b"bad input\n").decode("ascii")
-    completed = subprocess.CompletedProcess(
-        args=[],
-        returncode=0,
-        stdout=(
-            f"accepted\t0\t0\t1200\t{first_stdout}\t\n"
-            f"runtime_error\t1\t0\t2400\t\t{second_stderr}\n"
-        ),
-        stderr="",
+    completed = batch_report(
+        {"stdout": "first\n", "peak_memory_kb": 1200, "duration_ms": 7},
+        {"status": "runtime_error", "exit_code": 1, "stderr": "bad input\n", "peak_memory_kb": 2400},
     )
 
     results = compiler()._to_batch_responses(completed, 2, 100)
 
     assert [result.status for result in results] == ["accepted", "runtime_error"]
     assert results[0].stdout == "first\n"
+    assert results[0].duration_ms == 7
     assert results[1].stderr == "bad input"
     assert [result.peak_memory_kb for result in results] == [1200, 2400]
 
 
-def test_batch_response_parser_maps_memory_limit() -> None:
-    completed = subprocess.CompletedProcess(
-        args=[],
-        returncode=0,
-        stdout="memory_limit\t137\t0\t65536\t\t\n",
-        stderr="",
-    )
+def test_batch_response_parser_repeats_compile_error_for_every_case() -> None:
+    report = {"compile_error": {"exit_code": 1, "stderr": "main.cpp: error\n"}, "results": []}
+    completed = subprocess.CompletedProcess([], 0, stdout=json.dumps(report), stderr="")
 
-    result = compiler()._to_batch_responses(completed, 1, 100)[0]
+    results = compiler()._to_batch_responses(completed, 2, 100)
 
-    assert result.status == "memory_limit"
-    assert result.peak_memory_kb == 65536
-    assert result.exit_code == 137
+    assert [result.status for result in results] == ["compile_error"] * 2
+    assert results[0].stderr == "main.cpp: error"
+
+
+@pytest.mark.parametrize(
+    "completed",
+    [
+        subprocess.CompletedProcess([], 137, stdout="", stderr=""),
+        subprocess.CompletedProcess([], 0, stdout="not json", stderr=""),
+        subprocess.CompletedProcess([], 0, stdout='{"compile_error": null, "results": []}', stderr=""),
+    ],
+)
+def test_batch_response_parser_rejects_incomplete_reports(completed) -> None:
+    with pytest.raises(CompilerUnavailable):
+        compiler()._to_batch_responses(completed, 1, 100)
 
 
 def test_maps_successful_process_to_accepted() -> None:
@@ -118,24 +132,46 @@ def test_python_docker_command_uses_python_with_same_sandbox() -> None:
     assert "timeout --signal=KILL 15s env" in combined
 
 
-def test_batch_command_applies_problem_limits_and_cleanup_options() -> None:
+def test_batch_command_runs_supervisor_with_problem_limits() -> None:
     command = compiler()._docker_batch_command(
         Path("C:/temporary/source"),
-        "cpp",
         container_name="code-tutor-batch-test",
-        time_limit_ms=1250,
         memory_limit_mb=96,
     )
-    combined = " ".join(command)
+    combined = " ".join(command[:-1])
 
     assert "--name code-tutor-batch-test" in combined
     assert "--init" in command
-    assert "--memory 96m" in combined
-    assert "--memory-swap 96m" in combined
-    assert "1.25s" in combined
-    assert "/usr/bin/time -f %M" in combined
-    assert "result_status=memory_limit" in combined
-    assert "timeout --signal=KILL 15s g++" in combined
+    assert "-i" in command
+    assert "--network none" in combined
+    assert "--read-only" in command
+    assert "--cap-drop ALL --cap-add SETUID --cap-add SETGID --security-opt" in combined
+    assert "--memory 160m" in combined
+    assert "code-tutor-compiler:local python3 -I -c" in combined
+    assert command[-1] == SUPERVISOR_PATH.read_text(encoding="utf-8")
+    # Windows caps a whole command line at 32767 characters.
+    assert sum(len(part) + 3 for part in command) < 30_000
+
+
+def test_batch_run_never_writes_hidden_inputs_to_the_mounted_directory(monkeypatch) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_run(command, **kwargs):
+        source = next(part for part in command if part.startswith("type=bind,source="))
+        directory = Path(source.removeprefix("type=bind,source=").split(",target=")[0])
+        seen["files"] = sorted(path.name for path in directory.rglob("*"))
+        seen["job"] = json.loads(kwargs["input"])
+        return batch_report({})
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(DockerCompiler, "is_available", lambda self: True)
+
+    compiler().run_many("int main() {}", ["hidden input"], time_limit_ms=1500, memory_limit_mb=64)
+
+    assert seen["files"] == ["main.cpp"]
+    assert seen["job"]["inputs"] == ["hidden input"]
+    assert seen["job"]["run_timeout"] == 1.5
+    assert seen["job"]["memory_limit_kb"] == 65536
 
 
 def test_force_remove_container_uses_exact_name(monkeypatch) -> None:

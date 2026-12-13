@@ -1,3 +1,4 @@
+import pytest
 from fastapi.testclient import TestClient
 
 from app.auth import AuthenticatedUser, get_current_user
@@ -227,6 +228,24 @@ def test_judge_stops_after_compile_error_without_exposing_cases() -> None:
     serialized = result.model_dump_json()
     assert "1 2" not in serialized
     assert "expected_output" not in serialized
+
+
+@pytest.mark.parametrize("status", ["runtime_error", "timeout", "memory_limit", "output_limit"])
+def test_judge_never_returns_program_output_to_the_student(status: str) -> None:
+    result = JudgeService(FakeJudgeStore(), AnsweringCompiler({}, status=status)).submit(
+        user, "1001", SubmitRequest(code="print hidden input to stderr")
+    )
+
+    assert result.status == status
+    assert result.message == ""
+
+
+def test_judge_returns_compiler_diagnostics() -> None:
+    result = JudgeService(FakeJudgeStore(), AnsweringCompiler({}, status="compile_error")).submit(
+        user, "1001", SubmitRequest(code="broken")
+    )
+
+    assert result.message == "compiler message"
 
 
 def test_judge_persists_infrastructure_failure_as_system_error() -> None:

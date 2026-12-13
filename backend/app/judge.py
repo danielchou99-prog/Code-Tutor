@@ -255,7 +255,9 @@ class JudgeService:
                 peak_memory_kb = max(peak_memory_kb, run_result.peak_memory_kb)
                 if run_result.status != "accepted":
                     fatal_status = run_result.status  # type: ignore[assignment]
-                    fatal_message = run_result.stderr[:2000]
+                    # Runtime output is whatever the program chose to print, possibly the
+                    # hidden input, so only compiler diagnostics go back to the student.
+                    fatal_message = run_result.stderr[:2000] if run_result.status == "compile_error" else ""
                     break
                 outcomes.append(outputs_match(run_result.stdout, case.expected_output))
             if fatal_status is not None:
