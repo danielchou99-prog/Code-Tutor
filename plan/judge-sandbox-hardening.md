@@ -1,6 +1,6 @@
 # 判題沙箱防止隱藏測資外洩
 
-狀態：已完成（2026-12-12），已 commit 並推送分支 `claude/judge-sandbox-fix`（2026-12-13），尚未合併與部署
+狀態：已完成（2026-12-12），已併入 `main`（2026-12-13），尚未部署
 
 ## 目標
 
@@ -34,8 +34,16 @@
 ## 需要使用者手動操作
 
 - [x] 推送分支。
-- [ ] 同意後合併到 `main`。
-- [ ] 在 VPS 執行 `git pull origin main && bash deploy/scripts/deploy.sh --restart`。不需要資料庫遷移。
+- [x] 同意後合併到 `main`。
+- [ ] 在 VPS 依序執行下列指令（見部署手冊「日後更新」）。不需要資料庫遷移。
+
+  ```bash
+  sudo -u code-tutor git -C /srv/code-tutor pull --ff-only
+  sudo -u code-tutor bash /srv/code-tutor/deploy/scripts/deploy.sh
+  sudo systemctl restart code-tutor-worker code-tutor-api code-tutor-frontend
+  sudo -u code-tutor bash /srv/code-tutor/deploy/scripts/health-check.sh
+  ```
+
 - [ ] 部署後提交一題確認判題正常。
 
 ## 驗收記錄（2026-12-12）
