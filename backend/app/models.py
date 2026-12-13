@@ -158,6 +158,11 @@ class AiConnectionStatusResponse(BaseModel):
     updated_at: str | None = None
 
 
+class AiTutorHistoryMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2_000)
+
+
 class AiTutorRequest(BaseModel):
     action: Literal["analyze", "explain_error", "hint", "common_errors", "test_strategy", "ask"]
     code: str = Field(default="", max_length=40_000)
@@ -166,6 +171,9 @@ class AiTutorRequest(BaseModel):
     language: Literal["zh-Hant", "en"] = "zh-Hant"
     programming_language: Literal["cpp", "python"] = "cpp"
     judge_summary: "JudgeAiSummary | None" = None
+    mode: Literal["guided", "explain", "solution"] = "guided"
+    history: list[AiTutorHistoryMessage] = Field(default_factory=list, max_length=6)
+    problem_id: str | None = Field(default=None, pattern=r"^(?:[0-9]{4,12}|[a-z][0-9]{3,11})$")
 
 
 class JudgeAiGroupSummary(BaseModel):

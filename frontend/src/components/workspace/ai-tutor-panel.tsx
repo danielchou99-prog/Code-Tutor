@@ -2,24 +2,31 @@
 
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
-import { AiTutorSignInRequiredError, streamAiTutor, type AiTutorAction, type SanitizedJudgeSummary } from "@/lib/ai-tutor-api";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { AiTutorSignInRequiredError, streamAiTutor, type AiTutorAction, type AiTutorHistoryMessage, type AiTutorMode, type SanitizedJudgeSummary } from "@/lib/ai-tutor-api";
 import { useAuth } from "@/lib/auth-context";
 import { useLanguage } from "@/lib/language-context";
 import type { ProgrammingLanguage } from "@/lib/file-items";
 import { loadPageState, pageStateKey, savePageState } from "@/lib/page-state";
 
+import { AiMessage } from "./ai-message";
+
 type TutorMessage = {
   id: string;
   role: "user" | "assistant";
   content: string;
+  /** The content is an error notice, not a reply, so it is never sent back as history. */
+  failed?: boolean;
 };
 
-const actions: Array<{ action: AiTutorAction; icon: string }> = [
-  { action: "analyze", icon: "AI" },
-  { action: "explain_error", icon: "!" },
-  { action: "hint", icon: "?" },
-  { action: "common_errors", icon: "≋" },
-];
+type TutorDraftState = { messages: TutorMessage[]; question: string; mode?: AiTutorMode };
+
+const actions: AiTutorAction[] = ["analyze", "explain_error", "hint", "common_errors"];
+const modes: AiTutorMode[] = ["guided", "explain", "solution"];
+
+// Matches the limits the backend enforces on conversation history.
+const historyExchanges = 3;
+const historyMessageLength = 2000;
 
 function messageId(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -27,10 +34,11 @@ function messageId(): string {
     : `${Date.now()}-${Math.random()}`;
 }
 
-function isTutorDraftState(value: unknown): value is { messages: TutorMessage[]; question: string } {
+function isTutorDraftState(value: unknown): value is TutorDraftState {
   if (!value || typeof value !== "object") return false;
-  const state = value as { messages?: unknown; question?: unknown };
+  const state = value as { messages?: unknown; question?: unknown; mode?: unknown };
   return typeof state.question === "string"
+    && (state.mode === undefined || modes.includes(state.mode as AiTutorMode))
     && Array.isArray(state.messages)
     && state.messages.every((message) => Boolean(message)
       && typeof message === "object"
@@ -39,17 +47,37 @@ function isTutorDraftState(value: unknown): value is { messages: TutorMessage[];
       && typeof (message as TutorMessage).content === "string");
 }
 
-export function AiTutorPanel({ code, errorOutput, judgeSummary = null, onClose, persistenceScope, programmingLanguage }: { code: string; errorOutput: string; judgeSummary?: SanitizedJudgeSummary | null; onClose?: () => void; persistenceScope: string; programmingLanguage: ProgrammingLanguage }) {
+/** Groups each question with the reply that follows it. */
+function toExchanges(messages: TutorMessage[]): TutorMessage[][] {
+  const exchanges: TutorMessage[][] = [];
+  for (const message of messages) {
+    if (message.role === "user" || exchanges.length === 0) exchanges.push([message]);
+    else exchanges[exchanges.length - 1].push(message);
+  }
+  return exchanges;
+}
+
+function toHistory(messages: TutorMessage[]): AiTutorHistoryMessage[] {
+  return toExchanges(messages)
+    .filter((exchange) => exchange.length === 2 && exchange[1].content && !exchange[1].failed)
+    .slice(-historyExchanges)
+    .flat()
+    .map(({ role, content }) => ({ role, content: content.slice(0, historyMessageLength) }));
+}
+
+export function AiTutorPanel({ code, compact = false, errorOutput, judgeSummary = null, onClose, persistenceScope, problemId, programmingLanguage }: { code: string; /** Wide but short, on large screens: the panel docked under the editor. */ compact?: boolean; errorOutput: string; judgeSummary?: SanitizedJudgeSummary | null; onClose?: () => void; persistenceScope: string; problemId?: string; programmingLanguage: ProgrammingLanguage }) {
   const { user } = useAuth();
   const { language, t } = useLanguage();
-  const zh = language === "zh-Hant";
   const [messages, setMessages] = useState<TutorMessage[]>([]);
   const [question, setQuestion] = useState("");
+  const [mode, setMode] = useState<AiTutorMode>("guided");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pendingDialog, setPendingDialog] = useState<"solution" | "clear" | null>(null);
   const [hydratedTutorStateKey, setHydratedTutorStateKey] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const latestExchangeRef = useRef<HTMLDivElement | null>(null);
   const profileName = [user?.user_metadata.display_name, user?.user_metadata.username]
     .find((value): value is string => typeof value === "string" && Boolean(value.trim()))
     ?.trim();
@@ -59,6 +87,8 @@ export function AiTutorPanel({ code, errorOutput, judgeSummary = null, onClose, 
     ? t("tutorGreetingNamed").replace("{name}", learnerName)
     : t("tutorGreeting");
   const tutorStateKey = pageStateKey(`ai-tutor:${persistenceScope}`, user?.id);
+  const exchanges = toExchanges(messages);
+  const latestExchangeId = exchanges.at(-1)?.[0].id;
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -66,6 +96,7 @@ export function AiTutorPanel({ code, errorOutput, judgeSummary = null, onClose, 
       if (restored) {
         setMessages(restored.messages);
         setQuestion(restored.question);
+        setMode(restored.mode ?? "guided");
       }
       setHydratedTutorStateKey(tutorStateKey);
     }, 0);
@@ -73,13 +104,17 @@ export function AiTutorPanel({ code, errorOutput, judgeSummary = null, onClose, 
   }, [tutorStateKey]);
 
   useEffect(() => {
-    if (hydratedTutorStateKey === tutorStateKey) savePageState(tutorStateKey, { messages, question });
-  }, [hydratedTutorStateKey, messages, question, tutorStateKey]);
+    if (hydratedTutorStateKey === tutorStateKey) savePageState(tutorStateKey, { messages, question, mode });
+  }, [hydratedTutorStateKey, messages, mode, question, tutorStateKey]);
 
+  // Only a new exchange moves the view, to its beginning. Streaming never does,
+  // so the reply is read from the top and scrolling back up is left alone.
   useEffect(() => {
-    if (messages.length === 0) return;
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
-  }, [messages]);
+    const container = scrollRef.current;
+    const latest = latestExchangeRef.current;
+    if (!container || !latest) return;
+    container.scrollTo({ top: latest.offsetTop - 16, behavior: "smooth" });
+  }, [latestExchangeId]);
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
@@ -91,9 +126,16 @@ export function AiTutorPanel({ code, errorOutput, judgeSummary = null, onClose, 
     test_strategy: { title: t("suggestTestStrategy"), detail: t("usesPublicProblemContentOnly") },
     ask: { title: t("askAi"), detail: "" },
   };
+  const modeLabels: Record<AiTutorMode, { title: string; detail: string }> = {
+    guided: { title: t("modeGuided"), detail: t("modeGuidedDetail") },
+    explain: { title: t("modeExplain"), detail: t("modeExplainDetail") },
+    solution: { title: t("modeSolution"), detail: t("modeSolutionDetail") },
+  };
+  const fileName = programmingLanguage === "python" ? "main.py" : "main.cpp";
 
   const send = async (action: AiTutorAction, customQuestion = "") => {
     if (busy || (action === "ask" && !customQuestion.trim())) return;
+    const history = toHistory(messages);
     const assistantId = messageId();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -111,6 +153,7 @@ export function AiTutorPanel({ code, errorOutput, judgeSummary = null, onClose, 
     if (action === "ask") setQuestion("");
 
     const timeout = window.setTimeout(() => controller.abort(), 90_000);
+    let received = false;
     try {
       await streamAiTutor(
         {
@@ -121,8 +164,12 @@ export function AiTutorPanel({ code, errorOutput, judgeSummary = null, onClose, 
           language,
           programmingLanguage,
           judgeSummary,
+          mode,
+          history,
+          problemId,
         },
         (chunk) => {
+          received = true;
           setMessages((current) => current.map((message) =>
             message.id === assistantId
               ? { ...message, content: message.content + chunk }
@@ -140,10 +187,13 @@ export function AiTutorPanel({ code, errorOutput, judgeSummary = null, onClose, 
           : requestError instanceof Error
             ? requestError.message
             : (t("aiTutorIsTemporarilyUnavailable"));
-      setMessages((current) => current.map((item) =>
-        item.id === assistantId && !item.content ? { ...item, content: message } : item,
-      ));
-      if (!stopped) setError(message);
+      if (!received) {
+        setMessages((current) => current.map((item) =>
+          item.id === assistantId ? { ...item, content: message, failed: true } : item,
+        ));
+      } else if (!stopped) {
+        setError(message);
+      }
     } finally {
       window.clearTimeout(timeout);
       if (abortRef.current === controller) abortRef.current = null;
@@ -156,90 +206,113 @@ export function AiTutorPanel({ code, errorOutput, judgeSummary = null, onClose, 
     void send("ask", question);
   };
 
+  const chooseMode = (next: AiTutorMode) => {
+    // On a practice problem the full answer is one request away, so ask first.
+    if (next === "solution" && mode !== "solution" && problemId) setPendingDialog("solution");
+    else setMode(next);
+  };
+
+  const confirmDialog = () => {
+    if (pendingDialog === "solution") setMode("solution");
+    if (pendingDialog === "clear") {
+      setMessages([]);
+      setError(null);
+    }
+    setPendingDialog(null);
+  };
+
   return (
     <aside className="flex h-[70dvh] min-h-[520px] min-w-0 flex-col overflow-hidden bg-[#0b1018] lg:h-full lg:min-h-0">
-      <div className="flex h-11 shrink-0 items-center justify-between border-b border-white/8 px-4">
-        <div className="flex items-center gap-2">
+      <div className="flex shrink-0 flex-wrap items-center border-b border-white/8">
+        <div className="flex h-11 items-center gap-2 px-4">
           <span className="text-xs font-bold text-violet-300">AI</span>
           <h2 className="text-xs font-semibold text-slate-200">{t("aiTutor")}</h2>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="rounded-full border border-violet-400/15 bg-violet-400/5 px-2 py-0.5 text-[9px] font-semibold uppercase tracking-wider text-violet-300">
-            {t("coachMode")}
-          </span>
-          {onClose ? (
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={t("closeAiTutor")}
-              title={t("closeAiTutor")}
-              className="grid size-9 shrink-0 place-items-center rounded-lg border border-white/20 bg-slate-800/80 text-xl font-medium leading-none text-white shadow-sm transition-colors hover:border-rose-300/40 hover:bg-rose-300/15 hover:text-rose-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
-            >
-              <span aria-hidden="true">×</span>
+        {/* On its own row below the title, unless there is room beside it. */}
+        <div className={`order-last flex w-full items-center justify-between gap-2 border-t border-white/8 px-3 py-1.5 ${compact ? "lg:order-none lg:w-auto lg:flex-1 lg:border-t-0" : ""}`}>
+          <div role="group" aria-label={t("tutorMode")} className="flex rounded-lg border border-white/10 p-0.5">
+            {modes.map((option) => (
+              <button
+                key={option}
+                type="button"
+                aria-pressed={mode === option}
+                title={modeLabels[option].detail}
+                onClick={() => chooseMode(option)}
+                className={`rounded-md px-2.5 py-1 text-[10px] font-semibold transition-colors ${mode === option ? "bg-violet-400/15 text-violet-300" : "text-slate-500 hover:text-slate-300"}`}
+              >
+                {modeLabels[option].title}
+              </button>
+            ))}
+          </div>
+          {messages.length > 0 ? (
+            <button type="button" disabled={busy} onClick={() => setPendingDialog("clear")} className="shrink-0 text-[10px] text-slate-500 hover:text-slate-300 disabled:cursor-wait disabled:opacity-50">
+              {t("clearChat")}
             </button>
           ) : null}
         </div>
+        {onClose ? (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={t("closeAiTutor")}
+            title={t("closeAiTutor")}
+            className="ml-auto mr-4 grid size-9 shrink-0 place-items-center rounded-lg border border-white/20 bg-slate-800/80 text-xl font-medium leading-none text-white shadow-sm transition-colors hover:border-rose-300/40 hover:bg-rose-300/15 hover:text-rose-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/70"
+          >
+            <span aria-hidden="true">×</span>
+          </button>
+        ) : null}
       </div>
 
-      <div ref={scrollRef} className="flex-1 overflow-y-auto p-4" aria-live="polite">
+      <div ref={scrollRef} className="relative min-h-0 flex-1 overflow-y-auto p-4 [container-type:size]" aria-live="polite">
         {messages.length === 0 ? (
           <div className="rounded-2xl rounded-tl-md border border-white/8 bg-white/[0.035] p-4">
             <p className="text-xs leading-5 text-slate-300">{greeting}</p>
           </div>
         ) : (
           <div className="space-y-3">
-            {messages.map((message) => (
-              <div
-                key={message.id}
-                className={`rounded-2xl border p-3 text-xs leading-5 whitespace-pre-wrap break-words ${
-                  message.role === "user"
-                    ? "ml-7 rounded-tr-md border-cyan-400/10 bg-cyan-400/[0.04] text-slate-300"
-                    : "mr-3 rounded-tl-md border-white/8 bg-white/[0.035] text-slate-300"
-                }`}
-              >
-                {message.content || (t("thinking"))}
-              </div>
-            ))}
+            {exchanges.map((exchange, index) => {
+              const latest = index === exchanges.length - 1;
+              return (
+                // The latest exchange fills the view so its start can be scrolled to the top.
+                <div key={exchange[0].id} ref={latest ? latestExchangeRef : undefined} className={`space-y-3 ${latest ? "min-h-[100cqh]" : ""}`}>
+                  {exchange.map((message) => message.role === "user" ? (
+                    <div key={message.id} className="ml-7 max-h-[clamp(3rem,40cqh,8rem)] overflow-y-auto whitespace-pre-wrap break-words rounded-2xl rounded-tr-md border border-cyan-400/10 bg-cyan-400/[0.04] p-3 text-xs leading-5 text-slate-300">
+                      {message.content}
+                    </div>
+                  ) : (
+                    <div key={message.id} className={`mr-3 rounded-2xl rounded-tl-md border border-white/8 bg-white/[0.035] p-3 text-xs leading-5 ${message.failed ? "text-rose-300" : "text-slate-300"}`}>
+                      {message.content
+                        ? <AiMessage content={message.content} />
+                        : busy && latest ? t("thinking") : t("thisResponseWasStopped")}
+                    </div>
+                  ))}
+                </div>
+              );
+            })}
           </div>
         )}
+      </div>
 
-        <p className="mb-2 mt-6 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-600">
-          {t("quickActions")}
-        </p>
-        <div className="space-y-2">
-          {actions.map(({ action, icon }) => (
+      <div className={`shrink-0 border-t border-white/8 p-3 ${compact ? "lg:p-2" : ""}`}>
+        {error ? <p className="mb-2 text-[11px] leading-5 text-rose-400" role="alert">{error}</p> : null}
+        <div role="group" aria-label={t("quickActions")} className="mb-2 flex flex-wrap gap-1.5">
+          {actions.map((action) => (
             <button
               key={action}
               type="button"
               disabled={busy}
+              title={labels[action].detail}
               onClick={() => void send(action)}
-              className="group flex w-full items-center gap-3 rounded-xl border border-white/8 bg-white/[0.025] p-3 text-left transition-colors hover:border-cyan-400/20 hover:bg-cyan-400/[0.04] disabled:cursor-wait disabled:opacity-50"
+              className="rounded-full border border-white/10 bg-white/[0.025] px-2.5 py-1 text-[10px] font-medium text-slate-300 transition-colors hover:border-cyan-400/20 hover:bg-cyan-400/[0.04] disabled:cursor-wait disabled:opacity-50"
             >
-              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-slate-800 text-[10px] font-semibold text-cyan-300 group-hover:bg-cyan-400/10">
-                {icon}
-              </span>
-              <span className="min-w-0">
-                <span className="block text-xs font-medium text-slate-300">{labels[action].title}</span>
-                <span className="mt-0.5 block truncate text-[10px] text-slate-600">{labels[action].detail}</span>
-              </span>
+              {labels[action].title}
             </button>
           ))}
         </div>
-
-        <div className="mt-6 rounded-xl border border-cyan-400/10 bg-cyan-400/[0.025] p-3">
-          <div className="flex items-center justify-between">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-cyan-300">{t("context")}</p>
-            <span className="size-1.5 rounded-full bg-cyan-300" />
-          </div>
-          <p className="mt-2 text-[11px] leading-5 text-slate-500">{zh
-            ? `${programmingLanguage === "python" ? "main.py" : "main.cpp"} 與最新的執行結果會自動包含在對話中。`
-            : `${programmingLanguage === "python" ? "main.py" : "main.cpp"} and the latest execution output will be included automatically.`}</p>
-        </div>
-        {error ? <p className="mt-3 text-[11px] leading-5 text-rose-400" role="alert">{error}</p> : null}
-      </div>
-
-      <form onSubmit={submit} className="border-t border-white/8 p-3">
-        <div className="flex items-end gap-2 rounded-xl border border-white/10 bg-white/[0.035] p-2 pl-3 focus-within:border-violet-400/30">
+        <p className={`mb-1.5 truncate px-1 text-[10px] text-slate-500 ${compact ? "lg:hidden" : ""}`}>
+          {t(problemId ? "attachedContextWithProblem" : "attachedContext").replace("{file}", fileName)}
+        </p>
+        <form onSubmit={submit} className="flex items-end gap-2 rounded-xl border border-white/10 bg-white/[0.035] p-2 pl-3 focus-within:border-violet-400/30">
           <textarea
             value={question}
             onChange={(event) => setQuestion(event.target.value)}
@@ -274,11 +347,23 @@ export function AiTutorPanel({ code, errorOutput, judgeSummary = null, onClose, 
               ↑
             </button>
           )}
-        </div>
-        <p className="mt-1.5 px-1 text-[9px] text-slate-700">
+        </form>
+        <p className={`mt-1.5 px-1 text-[9px] text-slate-700 ${compact ? "lg:hidden" : ""}`}>
           {t("enterToSendShiftEnter")}
         </p>
-      </form>
+      </div>
+
+      <ConfirmDialog
+        open={pendingDialog !== null}
+        title={pendingDialog === "clear" ? t("clearChat") : t("solutionModeTitle")}
+        description={pendingDialog === "clear" ? t("clearChatDescription") : t("solutionModeDescription")}
+        confirmLabel={pendingDialog === "clear" ? t("clearChat") : t("useSolutionMode")}
+        cancelLabel={t("cancel")}
+        closeLabel={t("close")}
+        tone={pendingDialog === "clear" ? "danger" : "default"}
+        onClose={() => setPendingDialog(null)}
+        onConfirm={confirmDialog}
+      />
     </aside>
   );
 }

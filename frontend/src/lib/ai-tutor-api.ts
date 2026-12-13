@@ -5,6 +5,10 @@ import { getApiUrl } from "@/lib/api-url";
 
 export type AiTutorAction = "analyze" | "explain_error" | "hint" | "common_errors" | "test_strategy" | "ask";
 
+export type AiTutorMode = "guided" | "explain" | "solution";
+
+export type AiTutorHistoryMessage = { role: "user" | "assistant"; content: string };
+
 export type SanitizedJudgeSummary = {
   status: string;
   score: number;
@@ -23,6 +27,9 @@ export type AiTutorRequest = {
   language: Language;
   programmingLanguage: ProgrammingLanguage;
   judgeSummary?: SanitizedJudgeSummary | null;
+  mode?: AiTutorMode;
+  history?: AiTutorHistoryMessage[];
+  problemId?: string;
 };
 
 /** Thrown before any request is sent, so the caller can show the message in the interface language. */
@@ -50,6 +57,9 @@ export async function streamAiTutor(
       language: request.language,
       programming_language: request.programmingLanguage,
       judge_summary: request.judgeSummary ?? null,
+      mode: request.mode ?? "guided",
+      history: request.history ?? [],
+      problem_id: request.problemId ?? null,
     }),
     cache: "no-store",
     signal,

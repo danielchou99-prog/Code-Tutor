@@ -505,6 +505,16 @@ export interface components {
              */
             default_points_per_case: number;
         };
+        /** AiTutorHistoryMessage */
+        AiTutorHistoryMessage: {
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant";
+            /** Content */
+            content: string;
+        };
         /** AiTutorRequest */
         AiTutorRequest: {
             /**
@@ -540,6 +550,16 @@ export interface components {
              */
             programming_language: "cpp" | "python";
             judge_summary?: components["schemas"]["JudgeAiSummary"] | null;
+            /**
+             * Mode
+             * @default guided
+             * @enum {string}
+             */
+            mode: "guided" | "explain" | "solution";
+            /** History */
+            history?: components["schemas"]["AiTutorHistoryMessage"][];
+            /** Problem Id */
+            problem_id?: string | null;
         };
         /** ApplyGenerationBatchRequest */
         ApplyGenerationBatchRequest: {

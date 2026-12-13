@@ -12,6 +12,7 @@ from ..ai_connections import (
 from ..ai_tutor import (
     AiConnectionRequired,
     AiProviderRateLimited,
+    AiRequestTooLarge,
     AiTutorBusy,
     AiTutorService,
     TutorPrompt,
@@ -112,6 +113,9 @@ async def start_ai_tutor(
         language=payload.language,
         programming_language=payload.programming_language,
         judge_summary=payload.judge_summary.model_dump() if payload.judge_summary else None,
+        mode=payload.mode,
+        history=tuple((message.role, message.content) for message in payload.history),
+        problem_id=payload.problem_id,
     )
     try:
         stream = await run_in_threadpool(service.start, user, prompt)
@@ -134,6 +138,11 @@ async def start_ai_tutor(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Groq denied access from this network or account.",
+        ) from error
+    except AiRequestTooLarge as error:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail="The request is too long for the AI. Clear the chat or shorten the code and try again.",
         ) from error
     except AiProviderRateLimited as error:
         headers = (

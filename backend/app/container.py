@@ -16,6 +16,7 @@ from .config import settings
 from .judge import SupabaseJudgeStore
 from .problem_admin import SupabaseProblemAdminStore
 from .problem_translation import GroqProblemTranslationProvider, ProblemTranslationService
+from .tutor_problem import SupabasePublicProblemStore
 
 
 def _ai_parts() -> tuple[SupabaseAiConnectionStore, FernetKeyCipher] | None:
@@ -62,6 +63,12 @@ def create_ai_tutor_service() -> AiTutorService | None:
             timeout_seconds=settings.ai_tutor_timeout_seconds,
             max_completion_tokens=settings.ai_max_completion_tokens,
         ),
+        problems=SupabasePublicProblemStore(
+            settings.supabase_url,
+            settings.supabase_publishable_key,
+            settings.ai_request_timeout_seconds,
+        ),
+        max_completion_tokens=settings.ai_max_completion_tokens,
     )
 
 

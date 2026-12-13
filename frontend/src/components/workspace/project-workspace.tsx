@@ -57,7 +57,7 @@ export function ProjectWorkspace({
         requestedFileId={requestedFileId}
       />
       <div className={settings.panelPlacement === "bottom" ? "lg:col-start-2 lg:row-start-2 lg:min-h-0" : "lg:min-h-0"}>
-        <AiTutorPanel code={code} errorOutput={lastExecutionOutput} persistenceScope={`project:${project.id}`} programmingLanguage={project.language} />
+        <AiTutorPanel code={code} compact={settings.panelPlacement === "bottom"} errorOutput={lastExecutionOutput} persistenceScope={`project:${project.id}`} programmingLanguage={project.language} />
       </div>
     </section>
   );

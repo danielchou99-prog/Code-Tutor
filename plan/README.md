@@ -37,3 +37,4 @@
 - [APCS 訓練第一階段計畫](apcs-training-phase1.md)：APCS 級別與考點標籤、範例一鍵載入與比對、提交結果與提交歷史（尚未實作，班級功能延後），以及已完成的使用者條款（註冊時需勾選同意，點擊連結才跳出彈窗）與題目頁作答注意事項。
 - [新專案預設 Hello world! 計畫](default-hello-world.md)：新建專案與訪客工作區的預設程式統一為輸出 Hello world!。
 - [AI 導師升級計畫](ai-tutor-upgrade.md)：程式碼複製、引導／講解／解答模式、平台免費額度與更換供應商（第一階段實作中）。
+- [AI 平台免費額度計畫](ai-platform-quota.md)：使用者免金鑰的每日免費次數、Groq 與 Cloudflare 備援、額度資料庫（待確認，尚未動工）。

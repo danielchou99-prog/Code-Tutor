@@ -573,7 +573,7 @@ export function ProblemSolverPage({ problem, onBack, onSubmitted }: { problem: P
 
       {aiOpen ? (
         <div className="fixed bottom-5 right-5 z-50 h-[min(600px,calc(100dvh-8.75rem))] w-[min(380px,calc(100vw-2.5rem))] overflow-hidden rounded-2xl border border-violet-300/20 bg-[#0b1018] shadow-2xl shadow-black/60">
-          <AiTutorPanel code={code} errorOutput={aiErrorOutput} judgeSummary={judgeResult} onClose={() => setAiOpen(false)} persistenceScope={`problem:${problem.id}`} programmingLanguage={programmingLanguage} />
+          <AiTutorPanel code={code} errorOutput={aiErrorOutput} judgeSummary={judgeResult} onClose={() => setAiOpen(false)} persistenceScope={`problem:${problem.id}`} problemId={problem.id} programmingLanguage={programmingLanguage} />
         </div>
       ) : (
         <button type="button" onClick={() => setAiOpen(true)} aria-label={t("openAiTutor")} className="fixed bottom-6 right-6 z-40 grid size-14 place-items-center rounded-full border border-violet-300/25 bg-violet-400 text-sm font-black text-slate-950 shadow-lg shadow-violet-950/40 transition-transform hover:scale-105">AI</button>
