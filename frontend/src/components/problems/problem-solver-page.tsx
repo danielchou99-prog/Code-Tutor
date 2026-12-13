@@ -444,7 +444,8 @@ export function ProblemSolverPage({ problem, onBack, onSubmitted }: { problem: P
       } else if (error instanceof ProblemCodeDraftError && error.code === "not_authenticated") {
         setSaveNotice(t("yourSessionExpiredSignIn"));
       } else {
-        setSaveNotice(t("theCodeCouldNotBe"));
+        const databaseCode = error instanceof ProblemCodeDraftError ? error.databaseCode : undefined;
+        setSaveNotice(databaseCode ? `${t("theCodeCouldNotBe")} (${databaseCode})` : t("theCodeCouldNotBe"));
       }
     } finally {
       setIsSaving(false);

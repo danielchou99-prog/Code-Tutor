@@ -15,6 +15,8 @@ export class ProblemCodeDraftError extends Error {
   constructor(
     public readonly code: "not_authenticated" | "migration_missing" | "load_failed" | "save_failed",
     message: string,
+    /** The database's own error code, shown to the user so a failure can be diagnosed. */
+    public readonly databaseCode?: string,
   ) {
     super(message);
     this.name = "ProblemCodeDraftError";
@@ -27,9 +29,9 @@ function localDraftKey(problemId: string, language: ProgrammingLanguage) {
   return `${localDraftPrefix}${problemId}:${language}`;
 }
 
-function isMissingTable(error: { code?: string; message?: string } | null) {
-  return error?.code === "PGRST205"
-    || /problem_code_drafts|schema cache|could not find the table/iu.test(error?.message ?? "");
+// Permission and constraint errors also name the table, so only these codes mean it is absent.
+function isMissingTable(error: { code?: string } | null) {
+  return error?.code === "PGRST205" || error?.code === "42P01";
 }
 
 export function loadLocalProblemCodeDraft(problemId: string, language: ProgrammingLanguage): LocalProblemCodeDraft | null {
@@ -114,7 +116,7 @@ export async function saveProblemCode(problemId: string, language: ProgrammingLa
 
   if (error) {
     if (isMissingTable(error)) throw new ProblemCodeDraftError("migration_missing", "The problem code table is not ready.");
-    throw new ProblemCodeDraftError("save_failed", error.message);
+    throw new ProblemCodeDraftError("save_failed", error.message, error.code);
   }
   return { code: String(data.code), updatedAt: String(data.updated_at) };
 }
