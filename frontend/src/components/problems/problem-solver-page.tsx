@@ -22,6 +22,7 @@ import { type TranslationKey, useLanguage } from "@/lib/language-context";
 import { findMatchingSample, outputsMatch } from "@/lib/output-compare";
 import { loadPageState, pageStateKey, savePageState } from "@/lib/page-state";
 import { scoringGroupLabel } from "@/lib/scoring-group-label";
+import { useSettings } from "@/lib/settings-context";
 import {
   clearLocalProblemCodeDraft,
   loadLocalProblemCodeDraft,
@@ -106,6 +107,7 @@ function clamp(value: number, minimum: number, maximum: number) {
 export function ProblemSolverPage({ problem, onBack, onSubmitted }: { problem: Problem; onBack: () => void; onSubmitted?: (result: JudgeResult) => void }) {
   const { language, t } = useLanguage();
   const { configured, user } = useAuth();
+  const { settings } = useSettings();
   const zh = language === "zh-Hant";
   const textKey = zh ? "zh" : "en";
   const workspaceRef = useRef<HTMLDivElement | null>(null);
@@ -451,6 +453,19 @@ export function ProblemSolverPage({ problem, onBack, onSubmitted }: { problem: P
       setIsSaving(false);
     }
   };
+
+  // Ctrl+S (Cmd+S on a Mac) works like the Save button, wherever the focus is on this page.
+  // Subscribed on every render so it always saves the current code.
+  useEffect(() => {
+    const saveOnShortcut = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "s") return;
+      // The browser would otherwise offer to save the web page.
+      event.preventDefault();
+      if (settings.saveShortcutEnabled) void saveCode();
+    };
+    window.addEventListener("keydown", saveOnShortcut);
+    return () => window.removeEventListener("keydown", saveOnShortcut);
+  });
 
   const submit = async () => {
     if (isSubmitting || isRunning) return;
