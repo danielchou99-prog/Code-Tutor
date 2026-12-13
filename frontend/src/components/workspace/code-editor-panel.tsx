@@ -263,6 +263,18 @@ export function CodeEditorPanel({
     saveCurrentRef.current = saveCode;
   }, [saveCode]);
 
+  // Ctrl+S (Cmd+S on a Mac) saves the open file wherever the focus is on this page, and stops
+  // the browser offering to save the web page. It goes away with this component.
+  useEffect(() => {
+    const saveOnShortcut = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "s") return;
+      event.preventDefault();
+      if (settingsRef.current.saveShortcutEnabled) saveCurrentRef.current(latestCode.current);
+    };
+    window.addEventListener("keydown", saveOnShortcut);
+    return () => window.removeEventListener("keydown", saveOnShortcut);
+  }, []);
+
   const protectCurrentFile = (action: () => void) => {
     if (isSavingRef.current) return;
     if (isDirty) {
@@ -446,11 +458,16 @@ export function CodeEditorPanel({
     if (currentPosition) setCursor(currentPosition);
     cursorListener.current?.dispose();
     cursorListener.current = editor.onDidChangeCursorPosition(({ position }) => setCursor(position));
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-      if (settingsRef.current.saveShortcutEnabled) saveCurrentRef.current(editor.getValue());
-    });
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => {
-      if (settingsRef.current.runShortcutEnabled) runProjectRef.current();
+    // addCommand would register for every editor on the site and outlive this one: Ctrl+S on a
+    // later page would then save this disposed editor's empty text over the file. An action is
+    // bound to this editor only. Ctrl+S is handled by the window listener above.
+    editor.addAction({
+      id: "code-tutor.run",
+      label: "Run",
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter],
+      run: () => {
+        if (settingsRef.current.runShortcutEnabled) runProjectRef.current();
+      },
     });
   };
 
