@@ -1,6 +1,10 @@
+from collections.abc import Iterator
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
+from starlette.types import Receive, Scope, Send
 
 from ..ai_connections import (
     AiConnectionService,
@@ -22,6 +26,22 @@ from ..dependencies import get_ai_connection_service, get_ai_tutor_service
 from ..models import AiConnectionRequest, AiConnectionStatusResponse, AiTutorRequest
 
 router = APIRouter()
+
+
+class TutorStreamingResponse(StreamingResponse):
+    """Closes the reply stream however the response ends, including a client that left early."""
+
+    def __init__(self, stream: Iterator[str], **kwargs: Any) -> None:
+        super().__init__(stream, **kwargs)
+        self.reply_stream = stream
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            close = getattr(self.reply_stream, "close", None)
+            if callable(close):
+                close()
 
 
 def ai_connection_response(connection: object) -> AiConnectionStatusResponse:
@@ -161,7 +181,7 @@ async def start_ai_tutor(
             detail="AI Tutor is temporarily unavailable. Try again later.",
         ) from error
 
-    return StreamingResponse(
+    return TutorStreamingResponse(
         stream,
         media_type="text/plain; charset=utf-8",
         headers={

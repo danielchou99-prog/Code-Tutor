@@ -1,4 +1,4 @@
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 import json
 from threading import Lock
@@ -61,6 +61,43 @@ MODE_INSTRUCTIONS = {
 
 class PublicProblemStore(Protocol):
     def get_statement(self, problem_id: str, language: str) -> str: ...
+
+
+class GuardedStream:
+    """A reply stream that holds the user's lock until it is closed.
+
+    A client can leave before the first chunk is read, and a generator that never
+    started cannot release anything from a `finally`, so closing is explicit.
+    """
+
+    def __init__(self, stream: Iterator[str], release: Callable[[], None]) -> None:
+        self._stream = stream
+        self._release: Callable[[], None] | None = release
+        self._lock = Lock()
+
+    def __iter__(self) -> "GuardedStream":
+        return self
+
+    def __next__(self) -> str:
+        try:
+            return next(self._stream)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        with self._lock:
+            release, self._release = self._release, None
+        if release is None:
+            return
+        release()
+        close_stream = getattr(self._stream, "close", None)
+        if callable(close_stream):
+            try:
+                close_stream()
+            except ValueError:
+                # Still being read on a worker thread; it ends when that read returns.
+                pass
 
 
 class AiRequestGate:
@@ -244,13 +281,7 @@ class AiTutorService:
         except Exception:
             self.gate.exit(user.user_id)
             raise
-        return self._guard_stream(user.user_id, stream)
-
-    def _guard_stream(self, user_id: str, stream: Iterator[str]) -> Iterator[str]:
-        try:
-            yield from stream
-        finally:
-            self.gate.exit(user_id)
+        return GuardedStream(stream, lambda: self.gate.exit(user.user_id))
 
 
 def _recent_history(history: tuple[tuple[str, str], ...]) -> tuple[tuple[str, str], ...]:

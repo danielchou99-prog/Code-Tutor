@@ -35,6 +35,22 @@ export type AiTutorRequest = {
 /** Thrown before any request is sent, so the caller can show the message in the interface language. */
 export class AiTutorSignInRequiredError extends Error {}
 
+// The backend rejects longer output. Compiler errors name the cause at the top and
+// program output ends with the latest result, so both ends are kept.
+function fitErrorOutput(output: string): string {
+  if (output.length <= 8_000) return output;
+  return `${output.slice(0, 5_000)}\n...\n${output.slice(-2_900)}`;
+}
+
+// Errors carry a message, except rejected fields, which arrive as a list of { loc, msg }.
+function describeError(detail: unknown): string {
+  if (typeof detail === "string") return detail;
+  if (!Array.isArray(detail)) return "";
+  return (detail as Array<{ loc?: unknown[]; msg?: string }>)
+    .map((item) => `${item.loc?.slice(1).join(".") ?? ""}: ${item.msg ?? ""}`)
+    .join("; ");
+}
+
 export async function streamAiTutor(
   request: AiTutorRequest,
   onChunk: (chunk: string) => void,
@@ -52,8 +68,8 @@ export async function streamAiTutor(
     body: JSON.stringify({
       action: request.action,
       code: request.code,
-      error_output: request.errorOutput,
-      question: request.question,
+      error_output: fitErrorOutput(request.errorOutput),
+      question: request.question.slice(0, 8_000),
       language: request.language,
       programming_language: request.programmingLanguage,
       judge_summary: request.judgeSummary ?? null,
@@ -66,8 +82,8 @@ export async function streamAiTutor(
   });
 
   if (!response.ok) {
-    const result = (await response.json().catch(() => null)) as { detail?: string } | null;
-    throw new Error(result?.detail || `AI Tutor API returned HTTP ${response.status}.`);
+    const result = (await response.json().catch(() => null)) as { detail?: unknown } | null;
+    throw new Error(describeError(result?.detail) || `AI Tutor API returned HTTP ${response.status}.`);
   }
   if (!response.body) throw new Error("AI Tutor returned an empty response stream.");
 

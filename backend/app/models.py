@@ -167,7 +167,8 @@ class AiTutorRequest(BaseModel):
     action: Literal["analyze", "explain_error", "hint", "common_errors", "test_strategy", "ask"]
     code: str = Field(default="", max_length=40_000)
     error_output: str = Field(default="", max_length=8_000)
-    question: str = Field(default="", max_length=2_000)
+    # Larger than the chat box: problem administration sends a whole statement here.
+    question: str = Field(default="", max_length=8_000)
     language: Literal["zh-Hant", "en"] = "zh-Hant"
     programming_language: Literal["cpp", "python"] = "cpp"
     judge_summary: "JudgeAiSummary | None" = None

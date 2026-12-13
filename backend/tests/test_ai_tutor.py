@@ -1,3 +1,4 @@
+import asyncio
 from dataclasses import replace
 
 import httpx
@@ -15,6 +16,7 @@ from app.ai_tutor import (
 )
 from app.auth import AuthenticatedUser
 from app.main import app, get_ai_tutor_service
+from app.routers.ai import TutorStreamingResponse
 from app.tutor_problem import SupabasePublicProblemStore, format_statement
 
 
@@ -390,3 +392,63 @@ def test_only_the_newest_history_that_fits_is_sent() -> None:
     assert [message["role"] for message in messages] == ["system", "user", "assistant", "user"]
     assert messages[1]["content"].startswith("2")
 
+
+def test_endpoint_accepts_a_whole_problem_statement_as_the_question() -> None:
+    class StrategyService:
+        def start(self, user: AuthenticatedUser, prompt: TutorPrompt):
+            assert len(prompt.question) == 6_000
+            return iter(["ok"])
+
+    previous_verifier = app.state.token_verifier
+    app.state.token_verifier = FakeTokenVerifier()
+    app.dependency_overrides[get_ai_tutor_service] = StrategyService
+    try:
+        response = TestClient(app).post(
+            "/api/ai/tutor",
+            json={"action": "test_strategy", "question": "題" * 6_000, "language": "zh-Hant"},
+            headers={"Authorization": "Bearer valid-test-token"},
+        )
+    finally:
+        app.dependency_overrides.clear()
+        app.state.token_verifier = previous_verifier
+
+    assert response.status_code == 200
+
+
+def test_lock_is_released_when_the_client_leaves_before_the_reply_starts() -> None:
+    service = AiTutorService(FakeKeyStore(), FakeCipher(), FakeProvider())
+    user = AuthenticatedUser(user_id="user-123", access_token="token")
+    response = TutorStreamingResponse(service.start(user, sample_prompt()))
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        raise OSError("client is gone")
+
+    async def respond() -> None:
+        try:
+            await response({"type": "http", "asgi": {"spec_version": "2.4"}}, receive, send)
+        except Exception:
+            pass
+
+    asyncio.run(respond())
+
+    assert list(service.start(user, sample_prompt())) == ["第一段", "第二段"]
+
+
+def test_closing_a_finished_reply_does_not_release_a_newer_lock() -> None:
+    service = AiTutorService(FakeKeyStore(), FakeCipher(), FakeProvider())
+    user = AuthenticatedUser(user_id="user-123", access_token="token")
+    first = service.start(user, sample_prompt())
+    list(first)
+    service.start(user, sample_prompt())
+
+    first.close()
+
+    try:
+        service.start(user, sample_prompt())
+    except AiTutorBusy:
+        pass
+    else:
+        raise AssertionError("Expected AiTutorBusy")
