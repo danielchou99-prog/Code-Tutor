@@ -151,6 +151,16 @@ class AiConnectionRequest(BaseModel):
     api_key: str = Field(min_length=8, max_length=256)
 
 
+class AiQuotaResponse(BaseModel):
+    """Today's free AI requests. `platform_available` is false when only own keys work."""
+
+    platform_available: bool
+    remaining: int = 0
+    daily_limit: int = 0
+    site_exhausted: bool = False
+    reset_at: str | None = None
+
+
 class AiConnectionStatusResponse(BaseModel):
     connected: bool
     provider: Literal["groq"] = "groq"

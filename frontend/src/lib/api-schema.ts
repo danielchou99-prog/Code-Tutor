@@ -212,6 +212,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ai/quota": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Ai Quota */
+        get: operations["get_ai_quota_api_ai_quota_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ai/tutor": {
         parameters: {
             query?: never;
@@ -504,6 +521,31 @@ export interface components {
              * @default 5
              */
             default_points_per_case: number;
+        };
+        /**
+         * AiQuotaResponse
+         * @description Today's free AI requests. `platform_available` is false when only own keys work.
+         */
+        AiQuotaResponse: {
+            /** Platform Available */
+            platform_available: boolean;
+            /**
+             * Remaining
+             * @default 0
+             */
+            remaining: number;
+            /**
+             * Daily Limit
+             * @default 0
+             */
+            daily_limit: number;
+            /**
+             * Site Exhausted
+             * @default false
+             */
+            site_exhausted: boolean;
+            /** Reset At */
+            reset_at?: string | null;
         };
         /** AiTutorHistoryMessage */
         AiTutorHistoryMessage: {
@@ -1439,6 +1481,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AiConnectionStatusResponse"];
+                };
+            };
+        };
+    };
+    get_ai_quota_api_ai_quota_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AiQuotaResponse"];
                 };
             };
         };

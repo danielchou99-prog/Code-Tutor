@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from datetime import datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -13,9 +14,12 @@ from ..ai_connections import (
     AiStorageUnavailable,
     InvalidProviderKey,
 )
+from ..ai_quota import TAIPEI, next_reset
 from ..ai_tutor import (
     AiConnectionRequired,
+    AiPlatformBusy,
     AiProviderRateLimited,
+    AiQuotaExhausted,
     AiRequestTooLarge,
     AiTutorBusy,
     AiTutorService,
@@ -23,7 +27,12 @@ from ..ai_tutor import (
 )
 from ..auth import AuthenticatedUser, get_current_user
 from ..dependencies import get_ai_connection_service, get_ai_tutor_service
-from ..models import AiConnectionRequest, AiConnectionStatusResponse, AiTutorRequest
+from ..models import (
+    AiConnectionRequest,
+    AiConnectionStatusResponse,
+    AiQuotaResponse,
+    AiTutorRequest,
+)
 
 router = APIRouter()
 
@@ -114,6 +123,23 @@ async def remove_ai_connection(
     return AiConnectionStatusResponse(connected=False)
 
 
+@router.get("/api/ai/quota", response_model=AiQuotaResponse)
+async def get_ai_quota(
+    user: AuthenticatedUser = Depends(get_current_user),
+    service: AiTutorService = Depends(get_ai_tutor_service),
+) -> AiQuotaResponse:
+    quota = await run_in_threadpool(service.quota_remaining, user)
+    if quota is None or service.platform is None:
+        return AiQuotaResponse(platform_available=False)
+    return AiQuotaResponse(
+        platform_available=True,
+        remaining=min(quota.user_remaining, quota.global_remaining),
+        daily_limit=service.platform.quota.user_limit,
+        site_exhausted=quota.global_remaining == 0 and quota.user_remaining > 0,
+        reset_at=next_reset().isoformat(),
+    )
+
+
 @router.post("/api/ai/tutor")
 async def start_ai_tutor(
     payload: AiTutorRequest,
@@ -159,6 +185,31 @@ async def start_ai_tutor(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Groq denied access from this network or account.",
         ) from error
+    except AiQuotaExhausted as error:
+        seconds_left = max(int((next_reset() - datetime.now(TAIPEI)).total_seconds()), 1)
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=(
+                "The site's free AI requests for today are used up."
+                if error.site_wide
+                else "You have used today's free AI requests."
+            )
+            + " They reset at 00:00 Taiwan time, or connect your own Groq key in Settings.",
+            headers={
+                "Retry-After": str(seconds_left),
+                "X-AI-Error": "site_quota_exhausted" if error.site_wide else "quota_exhausted",
+                "X-AI-Quota-Remaining": "0",
+            },
+        ) from error
+    except AiPlatformBusy as error:
+        headers = {"X-AI-Error": "platform_busy"}
+        if error.retry_after_seconds is not None:
+            headers["Retry-After"] = str(error.retry_after_seconds)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The free AI service is busy. This request was not counted; try again shortly.",
+            headers=headers,
+        ) from error
     except AiRequestTooLarge as error:
         raise HTTPException(
             status_code=status.HTTP_413_CONTENT_TOO_LARGE,
@@ -181,11 +232,12 @@ async def start_ai_tutor(
             detail="AI Tutor is temporarily unavailable. Try again later.",
         ) from error
 
-    return TutorStreamingResponse(
-        stream,
-        media_type="text/plain; charset=utf-8",
-        headers={
-            "Cache-Control": "no-store",
-            "X-Content-Type-Options": "nosniff",
-        },
-    )
+    headers = {
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+    }
+    key_source = getattr(stream, "key_source", None)
+    if key_source:
+        headers["X-AI-Key-Source"] = key_source
+        headers["X-AI-Quota-Remaining"] = str(getattr(stream, "quota_remaining", 0) or 0)
+    return TutorStreamingResponse(stream, media_type="text/plain; charset=utf-8", headers=headers)

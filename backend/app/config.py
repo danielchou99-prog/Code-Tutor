@@ -116,6 +116,23 @@ class Settings:
     ai_max_completion_tokens: int = int(
         os.getenv("CODE_TUTOR_AI_MAX_COMPLETION_TOKENS", "900")
     )
+    # Free daily quota paid for by the site's own provider keys. Off unless enabled.
+    ai_platform_enabled: bool = (
+        os.getenv("CODE_TUTOR_AI_PLATFORM_ENABLED", "").strip().lower() == "true"
+    )
+    ai_platform_groq_api_key: str | None = field(
+        default=os.getenv("CODE_TUTOR_AI_PLATFORM_GROQ_API_KEY", "").strip() or None,
+        repr=False,
+    )
+    cloudflare_account_id: str | None = (
+        os.getenv("CODE_TUTOR_CLOUDFLARE_ACCOUNT_ID", "").strip() or None
+    )
+    cloudflare_api_token: str | None = field(
+        default=os.getenv("CODE_TUTOR_CLOUDFLARE_API_TOKEN", "").strip() or None,
+        repr=False,
+    )
+    ai_daily_user_limit: int = int(os.getenv("CODE_TUTOR_AI_DAILY_USER_LIMIT", "5"))
+    ai_daily_global_limit: int = int(os.getenv("CODE_TUTOR_AI_DAILY_GLOBAL_LIMIT", "90"))
 
 
 settings = Settings()

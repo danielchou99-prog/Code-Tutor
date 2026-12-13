@@ -1,13 +1,15 @@
 "use client";
 
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { AiTutorSignInRequiredError, streamAiTutor, type AiTutorAction, type AiTutorHistoryMessage, type AiTutorMode, type SanitizedJudgeSummary } from "@/lib/ai-tutor-api";
+import { AiTutorQuotaError, AiTutorSignInRequiredError, getAiQuota, streamAiTutor, type AiQuota, type AiTutorAction, type AiTutorHistoryMessage, type AiTutorMode, type AiTutorQuotaErrorCode, type SanitizedJudgeSummary } from "@/lib/ai-tutor-api";
 import { useAuth } from "@/lib/auth-context";
 import { useLanguage } from "@/lib/language-context";
 import type { ProgrammingLanguage } from "@/lib/file-items";
 import { loadPageState, pageStateKey, savePageState } from "@/lib/page-state";
+import { sectionPaths } from "@/lib/routes";
 
 import { AiMessage } from "./ai-message";
 
@@ -17,6 +19,8 @@ type TutorMessage = {
   content: string;
   /** The content is an error notice, not a reply, so it is never sent back as history. */
   failed?: boolean;
+  /** The free quota ran out, so the notice links to the own-key settings. */
+  quotaExhausted?: boolean;
 };
 
 type TutorDraftState = { messages: TutorMessage[]; question: string; mode?: AiTutorMode };
@@ -27,6 +31,12 @@ const modes: AiTutorMode[] = ["guided", "explain", "solution"];
 // Matches the limits the backend enforces on conversation history.
 const historyExchanges = 3;
 const historyMessageLength = 2000;
+
+const quotaMessages = {
+  quota_exhausted: "aiQuotaExhaustedMessage",
+  site_quota_exhausted: "aiSiteQuotaExhaustedMessage",
+  platform_busy: "aiPlatformBusyMessage",
+} as const satisfies Record<AiTutorQuotaErrorCode, string>;
 
 function messageId(): string {
   return typeof crypto !== "undefined" && "randomUUID" in crypto
@@ -75,6 +85,8 @@ export function AiTutorPanel({ code, compact = false, errorOutput, judgeSummary 
   const [busy, setBusy] = useState(false);
   const [pendingDialog, setPendingDialog] = useState<"solution" | "clear" | null>(null);
   const [hydratedTutorStateKey, setHydratedTutorStateKey] = useState<string | null>(null);
+  const [quota, setQuota] = useState<AiQuota | null>(null);
+  const [usingOwnKey, setUsingOwnKey] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const latestExchangeRef = useRef<HTMLDivElement | null>(null);
@@ -89,6 +101,22 @@ export function AiTutorPanel({ code, compact = false, errorOutput, judgeSummary 
   const tutorStateKey = pageStateKey(`ai-tutor:${persistenceScope}`, user?.id);
   const exchanges = toExchanges(messages);
   const latestExchangeId = exchanges.at(-1)?.[0].id;
+  const freeQuota = user && quota?.platform_available ? quota : null;
+  const quotaBadge = !freeQuota
+    ? null
+    : usingOwnKey
+      ? t("aiUsingOwnKey")
+      : freeQuota.remaining > 0
+        ? t("aiQuotaLeft", { count: freeQuota.remaining })
+        : t("aiQuotaUsedUp");
+
+  const refreshQuota = useCallback(() => {
+    void getAiQuota().then(setQuota);
+  }, []);
+
+  useEffect(() => {
+    if (user?.id) refreshQuota();
+  }, [refreshQuota, user?.id]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -154,6 +182,7 @@ export function AiTutorPanel({ code, compact = false, errorOutput, judgeSummary 
 
     const timeout = window.setTimeout(() => controller.abort(), 90_000);
     let received = false;
+    let quotaReported = false;
     try {
       await streamAiTutor(
         {
@@ -177,6 +206,11 @@ export function AiTutorPanel({ code, compact = false, errorOutput, judgeSummary 
           ));
         },
         controller.signal,
+        (info) => {
+          quotaReported = true;
+          setUsingOwnKey(info.keySource === "user");
+          setQuota((current) => current && { ...current, remaining: info.remaining });
+        },
       );
     } catch (requestError) {
       const stopped = requestError instanceof Error && requestError.name === "AbortError";
@@ -184,12 +218,21 @@ export function AiTutorPanel({ code, compact = false, errorOutput, judgeSummary 
         ? (t("thisResponseWasStopped"))
         : requestError instanceof AiTutorSignInRequiredError
           ? t("signInToUseAiTutor")
+          : requestError instanceof AiTutorQuotaError
+            ? t(quotaMessages[requestError.code])
           : requestError instanceof Error
             ? requestError.message
             : (t("aiTutorIsTemporarilyUnavailable"));
       if (!received) {
         setMessages((current) => current.map((item) =>
-          item.id === assistantId ? { ...item, content: message, failed: true } : item,
+          item.id === assistantId
+            ? {
+              ...item,
+              content: message,
+              failed: true,
+              quotaExhausted: requestError instanceof AiTutorQuotaError && requestError.code !== "platform_busy",
+            }
+            : item,
         ));
       } else if (!stopped) {
         setError(message);
@@ -198,8 +241,13 @@ export function AiTutorPanel({ code, compact = false, errorOutput, judgeSummary 
       window.clearTimeout(timeout);
       if (abortRef.current === controller) abortRef.current = null;
       setBusy(false);
+      // A stopped or refused request reports nothing, so ask what is left.
+      if (!quotaReported && freeQuota) refreshQuota();
     }
   };
+
+  // The settings page reopens its last section, so point it at the AI one first.
+  const openOwnKeySettings = () => savePageState(pageStateKey("settings:section", user?.id), "ai");
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -227,6 +275,11 @@ export function AiTutorPanel({ code, compact = false, errorOutput, judgeSummary 
         <div className="flex h-11 items-center gap-2 px-4">
           <span className="text-xs font-bold text-violet-300">AI</span>
           <h2 className="text-xs font-semibold text-slate-200">{t("aiTutor")}</h2>
+          {quotaBadge ? (
+            <span title={t("aiQuotaHint")} className="whitespace-nowrap rounded-full border border-white/10 px-2 py-0.5 text-[9px] text-slate-400">
+              {quotaBadge}
+            </span>
+          ) : null}
         </div>
         {/* On its own row below the title, unless there is room beside it. */}
         <div className={`order-last flex w-full items-center justify-between gap-2 border-t border-white/8 px-3 py-1.5 ${compact ? "lg:order-none lg:w-auto lg:flex-1 lg:border-t-0" : ""}`}>
@@ -284,6 +337,14 @@ export function AiTutorPanel({ code, compact = false, errorOutput, judgeSummary 
                       {message.content
                         ? <AiMessage content={message.content} />
                         : busy && latest ? t("thinking") : t("thisResponseWasStopped")}
+                      {message.quotaExhausted ? (
+                        <Link href={sectionPaths.settings} onClick={openOwnKeySettings} className="mt-2 inline-block font-semibold text-cyan-300 hover:text-cyan-200">
+                          {t("aiConnectOwnKey")} →
+                        </Link>
+                      ) : null}
+                      {message.content && !message.failed ? (
+                        <p className="mt-2 text-[9px] text-slate-500">{t("aiGeneratedNotice")}</p>
+                      ) : null}
                     </div>
                   ))}
                 </div>

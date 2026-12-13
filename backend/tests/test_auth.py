@@ -21,7 +21,7 @@ class FakeJWKClient:
         return FakeSigningKey(self.key)
 
 
-def make_token(audience: str = "authenticated") -> tuple[str, object]:
+def make_token(audience: str = "authenticated", **claims: object) -> tuple[str, object]:
     private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     now = datetime.now(timezone.utc)
     token = jwt.encode(
@@ -32,6 +32,7 @@ def make_token(audience: str = "authenticated") -> tuple[str, object]:
             "iss": "https://project.supabase.co/auth/v1",
             "iat": now,
             "exp": now + timedelta(minutes=5),
+            **claims,
         },
         private_key,
         algorithm="RS256",
@@ -60,3 +61,12 @@ def test_supabase_verifier_rejects_wrong_audience() -> None:
 
     with pytest.raises(jwt.InvalidAudienceError):
         verifier.verify(token)
+
+
+def test_supabase_verifier_marks_anonymous_accounts() -> None:
+    for claim, expected in ((True, True), (False, False)):
+        token, public_key = make_token(is_anonymous=claim)
+        verifier = SupabaseTokenVerifier("https://project.supabase.co")
+        verifier.jwks_client = FakeJWKClient(public_key)  # type: ignore[assignment]
+
+        assert verifier.verify(token).is_anonymous is expected

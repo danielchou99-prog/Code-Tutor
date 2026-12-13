@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import FastAPI
 
 from .ai_connections import (
@@ -10,13 +12,55 @@ from .ai_connections import (
     GroqKeyValidator,
     SupabaseAiConnectionStore,
 )
-from .ai_tutor import AiTutorService, GroqTutorProvider
+from .ai_platform import PlatformAi, PlatformProvider
+from .ai_quota import SupabaseAiQuotaStore
+from .ai_tutor import AiTutorService, CloudflareTutorProvider, GroqTutorProvider
 from .auth import SupabaseTokenVerifier
 from .config import settings
 from .judge import SupabaseJudgeStore
 from .problem_admin import SupabaseProblemAdminStore
 from .problem_translation import GroqProblemTranslationProvider, ProblemTranslationService
 from .tutor_problem import SupabasePublicProblemStore
+
+
+logger = logging.getLogger(__name__)
+
+
+def create_ai_platform() -> PlatformAi | None:
+    if not settings.ai_platform_enabled:
+        return None
+    # Two providers may be tried in turn, and the browser gives up after 90 seconds.
+    timeout_seconds = min(settings.ai_tutor_timeout_seconds, 30)
+    providers: list[PlatformProvider] = []
+    if settings.ai_platform_groq_api_key:
+        providers.append(
+            PlatformProvider(
+                "Groq",
+                GroqTutorProvider(model=settings.ai_model, timeout_seconds=timeout_seconds),
+                settings.ai_platform_groq_api_key,
+            )
+        )
+    if settings.cloudflare_account_id and settings.cloudflare_api_token:
+        providers.append(
+            PlatformProvider(
+                "Cloudflare",
+                CloudflareTutorProvider(settings.cloudflare_account_id, timeout_seconds=timeout_seconds),
+                settings.cloudflare_api_token,
+            )
+        )
+    if not (providers and settings.supabase_url and settings.supabase_server_key):
+        logger.warning(
+            "CODE_TUTOR_AI_PLATFORM_ENABLED is true but a provider key or the Supabase server key is missing."
+        )
+        return None
+    quota = SupabaseAiQuotaStore(
+        settings.supabase_url,
+        settings.supabase_server_key,
+        settings.ai_request_timeout_seconds,
+        user_limit=settings.ai_daily_user_limit,
+        global_limit=settings.ai_daily_global_limit,
+    )
+    return PlatformAi(quota, providers)
 
 
 def _ai_parts() -> tuple[SupabaseAiConnectionStore, FernetKeyCipher] | None:
@@ -69,6 +113,7 @@ def create_ai_tutor_service() -> AiTutorService | None:
             settings.ai_request_timeout_seconds,
         ),
         max_completion_tokens=settings.ai_max_completion_tokens,
+        platform=create_ai_platform(),
     )
 
 

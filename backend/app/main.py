@@ -36,7 +36,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["GET", "POST", "PUT", "DELETE"],
     allow_headers=["Content-Type", "Authorization"],
-    expose_headers=["Retry-After"],
+    expose_headers=["Retry-After", "X-AI-Error", "X-AI-Key-Source", "X-AI-Quota-Remaining"],
 )
 
 configure_app_state(app)

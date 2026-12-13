@@ -12,6 +12,7 @@ class AuthenticatedUser:
     user_id: str
     email: str | None = None
     access_token: str = field(default="", repr=False, compare=False)
+    is_anonymous: bool = False
 
 
 class TokenVerifier(Protocol):
@@ -37,6 +38,7 @@ class SupabaseTokenVerifier:
             user_id=str(claims["sub"]),
             email=claims.get("email") if isinstance(claims.get("email"), str) else None,
             access_token=token,
+            is_anonymous=claims.get("is_anonymous") is True,
         )
 
 
