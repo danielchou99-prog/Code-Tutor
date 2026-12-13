@@ -11,6 +11,7 @@ from app.ai_tutor import (
     AiTutorBusy,
     AiTutorService,
     GroqTutorProvider,
+    TRUNCATED_NOTICE,
     TutorPrompt,
     build_messages,
 )
@@ -176,6 +177,36 @@ def test_groq_provider_parses_stream_chunks(monkeypatch) -> None:
     chunks = list(GroqTutorProvider().start_stream("gsk_private-value", []))
 
     assert chunks == ["Hello", " world"]
+
+
+def stream_chunks(monkeypatch, content: bytes) -> list[str]:
+    client = httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, content=content)))
+    monkeypatch.setattr("app.ai_tutor.secure_http_client", lambda timeout: client)
+    return list(GroqTutorProvider().start_stream("gsk_private-value", []))
+
+
+def test_reply_cut_off_at_the_length_limit_is_marked(monkeypatch) -> None:
+    chunks = stream_chunks(
+        monkeypatch,
+        b'data: {"choices":[{"delta":{"content":"text\\n```cpp\\nint a"}}]}\n\n'
+        b'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n'
+        b"data: [DONE]\n\n",
+    )
+
+    # The open code block is closed so the notice is not shown as code.
+    assert chunks[-1].startswith("\n```\n\n")
+    assert TRUNCATED_NOTICE in chunks[-1]
+
+
+def test_finished_or_empty_replies_get_no_length_notice(monkeypatch) -> None:
+    finished = stream_chunks(
+        monkeypatch,
+        b'data: {"choices":[{"delta":{"content":"done"},"finish_reason":"stop"}]}\n\n',
+    )
+    empty = stream_chunks(monkeypatch, b'data: {"choices":[{"delta":{},"finish_reason":"length"}]}\n\n')
+
+    assert finished == ["done"]
+    assert empty == []
 
 
 def test_groq_provider_maps_rate_limit_without_exposing_key(monkeypatch) -> None:
