@@ -20,7 +20,7 @@
 - 供應商寫死為 Groq（`backend/app/ai_tutor.py` 的 `GroqTutorProvider`）。
 - `ai_usage` 資料表沒有任何程式使用，但登入者可以自己新增和修改，不能拿來算額度。
 - 使用者條款寫明「使用你自己設定的 Groq API Key」，程式碼傳送到 Groq。
-- 第一階段（複製按鈕、教學模式、對話歷史、題目敘述）已在 `claude/ai-tutor-phase1` 完成，尚未 commit。本計畫接在它上面。
+- 第一階段（複製按鈕、教學模式、對話歷史、題目敘述）已併入 `main`（2026-12-13）。本計畫接在它上面。
 
 ## 三、設計
 
@@ -105,7 +105,7 @@ Groq 的每分鐘上限是全站共用，大約一分鐘只能回答一到兩個
 ### 前置
 
 - [ ] 0.1 確認本計畫。簡易說明：確認前不改程式。
-- [ ] 0.2 把第一階段 commit，從 `claude/ai-tutor-phase1` 開分支 `claude/ai-platform-quota`。簡易說明：兩階段分開，方便檢查和退回。
+- [ ] 0.2 從 `main` 開分支 `claude/ai-platform-quota`。簡易說明：兩階段分開，方便檢查和退回。
 
 ### A. 資料庫
 

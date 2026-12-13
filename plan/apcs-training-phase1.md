@@ -1,6 +1,6 @@
 # Code Tutor APCS 訓練第一階段計畫
 
-- 文件狀態：第四節三項功能與第八節「使用者條款與注意事項」程式與自動檢查已完成，等待 Supabase migration、真實帳號驗收與合併部署
+- 文件狀態：第四節三項功能與第八節「使用者條款與注意事項」程式與自動檢查已完成，Supabase migration 已執行、已併入 `main`（2026-12-13），等待部署與真實帳號驗收
 - 最後更新：2026-10-24（使用者條款改為點擊連結才跳出的彈窗）
 - 前置條件：題庫、Judge、分組計分、題目管理與標籤已完成
 
@@ -89,9 +89,9 @@
 
 ## 六、需要使用者手動操作
 
-- [ ] 在 Supabase SQL Editor 執行 `supabase/migrations/202610230001_apcs_level_and_exam_tags.sql`（只有 Supabase 專案擁有者能執行，可重複執行）。**請在部署前先執行**：後端的題目管理會讀寫 `apcs_level`，沒有 migration 時管理介面無法開啟或儲存題目；學生端的題目列表有保護，沒有 migration 也能正常顯示，只是看不到級別。
+- [x] 在 Supabase SQL Editor 執行 `supabase/migrations/202610230001_apcs_level_and_exam_tags.sql`（只有 Supabase 專案擁有者能執行，可重複執行）。**請在部署前先執行**：後端的題目管理會讀寫 `apcs_level`，沒有 migration 時管理介面無法開啟或儲存題目；學生端的題目列表有保護，沒有 migration 也能正常顯示，只是看不到級別。
 - [ ] 在題目管理介面為現有題目補上 APCS 級別與考點標籤（內容判斷由你負責）。
-- [ ] 合併後在 VPS 執行 `git pull origin main && bash deploy/scripts/deploy.sh --restart`。
+- [ ] 合併後在 VPS 更新（指令見 `docs/vps-deployment-runbook.md`「日後更新」）。
 - [ ] 用真實帳號驗收：登入後 Submit 一次，確認子任務失敗原因、記憶體與「我的提交」；在題目管理設定級別後，確認列表篩選。
 
 ## 七、風險與注意事項
@@ -148,7 +148,7 @@
 - [ ] （暫緩，使用者之後自行提供）網站公開的聯絡方式，放進使用者條款第 7.1 條。尚未提供前，條款只寫「請透過網站管理者提供的聯絡方式」。
 - [x] 逐條檢視條款彈窗的文字是否符合實際的營運方式（使用者已於 2026-10-24 逐條看過）。條款是工程與常識層面的草稿，不是法律文件，正式對外開放註冊前建議請懂法律的人看過。
 - [ ] 日後修改條款內容時，同步更新 `frontend/src/lib/terms.ts` 的 `termsVersion`。
-- [ ] 合併後在 VPS 執行 `git pull origin main && bash deploy/scripts/deploy.sh --restart`。
+- [ ] 合併後在 VPS 更新（指令見 `docs/vps-deployment-runbook.md`「日後更新」）。
 
 ### 不包含與後續
 
