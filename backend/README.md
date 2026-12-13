@@ -29,6 +29,12 @@ program against the hidden cases in order. Every case uses the problem's configu
 time and memory limits and records its execution status and peak memory without
 exposing private test data to the browser.
 
+Hidden inputs are never written inside the container. `app/sandbox_supervisor.py`
+runs there as root, keeps them in memory and hands the program, running as
+`nobody`, one input at a time, removing leftover processes, files and IPC objects
+between cases. Runtime output is never returned to the student; only compiler
+diagnostics are.
+
 ## Security boundary
 
 User code is never executed directly on the host. Both batch and interactive runners require Docker and apply network, memory, CPU, process, filesystem, timeout, output, rate, and concurrency limits. Interactive containers are force-removed when the WebSocket closes. If Docker is unavailable, the HTTP API returns 503 and the WebSocket returns a structured error.

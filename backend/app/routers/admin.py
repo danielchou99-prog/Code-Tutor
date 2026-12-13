@@ -224,7 +224,9 @@ async def generate_hidden_tests_with_ai(
             detail="Groq rate limit reached. Try again later.",
             headers=headers,
         ) from error
-    except (AiProviderUnavailable, AiStorageUnavailable) as error:
+    except AiProviderUnavailable as error:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
+    except AiStorageUnavailable as error:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="AI hidden-test generation is temporarily unavailable.",

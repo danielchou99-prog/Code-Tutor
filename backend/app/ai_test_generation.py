@@ -129,6 +129,18 @@ class GenerationStore(Protocol):
     ) -> GenerationBatchResponse: ...
 
 
+# Groq counts the prompt and the requested output against the model's tokens per
+# minute (8,000 for gpt-oss-120b on the free plan), so leave room for the problem.
+MAX_BLUEPRINT_TOKENS = 5_500
+
+
+def _provider_message(response: httpx.Response) -> str:
+    try:
+        return str(response.json()["error"]["message"])[:300]
+    except (KeyError, TypeError, ValueError):
+        return "no details"
+
+
 class GroqAiBlueprintProvider:
     chat_url = "https://api.groq.com/openai/v1/chat/completions"
 
@@ -156,12 +168,15 @@ class GroqAiBlueprintProvider:
                 }
             ],
         }
+        # Reasoning tokens come out of the same budget as the programs themselves.
+        reasoning = {"reasoning_effort": "low"} if self.model.startswith("openai/gpt-oss") else {}
         with secure_http_client(self.timeout_seconds) as client:
             try:
                 response = client.post(
                     self.chat_url,
                     headers={"Authorization": f"Bearer {api_key}"},
                     json={
+                        **reasoning,
                         "model": self.model,
                         "messages": [
                             {"role": "system", "content": system},
@@ -174,7 +189,7 @@ class GroqAiBlueprintProvider:
                             },
                         ],
                         "temperature": 0.1,
-                        "max_completion_tokens": 8_000,
+                        "max_completion_tokens": MAX_BLUEPRINT_TOKENS,
                         "response_format": {"type": "json_object"},
                     },
                 )
@@ -187,9 +202,15 @@ class GroqAiBlueprintProvider:
         if response.status_code == 429:
             raise AiProviderRateLimited(_retry_after_seconds(response))
         if response.status_code != 200:
-            raise AiProviderUnavailable("Groq could not create a hidden-test plan.")
+            # Admin-only route: the provider's own reason is what makes this fixable.
+            raise AiProviderUnavailable(
+                f"Groq could not create a hidden-test plan (HTTP {response.status_code}: {_provider_message(response)})."
+            )
         try:
-            content = response.json()["choices"][0]["message"]["content"]
+            choice = response.json()["choices"][0]
+            if choice.get("finish_reason") == "length":
+                raise AiHiddenTestError("The AI answer was cut off before the test plan was complete.")
+            content = choice["message"]["content"]
             return AiTestBlueprint.model_validate_json(content)
         except (KeyError, IndexError, TypeError, ValueError) as error:
             raise AiHiddenTestError("AI returned an invalid hidden-test plan.") from error
@@ -211,8 +232,8 @@ def required_boundary_values(problem: AdminProblem) -> dict[int, float]:
         [
             problem.summary.zh,
             *(item.zh for item in problem.description),
+            # Not the output format: a bound on the answer is not a value the input can contain.
             problem.input_format.zh,
-            problem.output_format.zh,
             public_constraints,
             *(group.condition.zh for group in problem.test_groups),
         ]
@@ -255,7 +276,8 @@ def _boundary_evidence(cases, target: float) -> BoundaryEvidence:
     tolerance = max(abs(target) * 0.01, 1.0)
     closest: tuple[float, Any] | None = None
     for case in boundary_cases:
-        for value in _numbers(case.input):
+        # A limit can be a length (an expression of at most 500 characters) rather than a number.
+        for value in [*_numbers(case.input), float(len(case.input.strip()))]:
             distance = abs(value - target)
             if closest is None or distance < closest[0]:
                 closest = (distance, case)

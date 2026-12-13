@@ -1,7 +1,12 @@
+import json
 from types import SimpleNamespace
 
 from fastapi.testclient import TestClient
+import httpx
 import pytest
+
+from app import ai_test_generation
+from app.ai_connections import AiProviderUnavailable
 
 from app.ai_test_generation import (
     AiAutoGenerateRequest,
@@ -9,6 +14,8 @@ from app.ai_test_generation import (
     AiHiddenTestError,
     AiHiddenTestGenerationService,
     AiTestBlueprint,
+    GroqAiBlueprintProvider,
+    MAX_BLUEPRINT_TOKENS,
     _allocations,
     _boundary_evidence,
     required_boundary_values,
@@ -276,3 +283,48 @@ def test_ai_generation_endpoint_uses_saved_problem_and_admin() -> None:
 
     assert response.status_code == 200
     assert response.json()["groups"][0]["boundary"]["actual_value"] == 100
+
+
+def test_boundary_values_ignore_limits_on_the_answer() -> None:
+    subject = problem()
+    subject.output_format.zh = "答案不超過 10^17。"
+
+    assert required_boundary_values(subject)[2] == 1_000_000
+
+
+def test_boundary_can_be_covered_by_input_length() -> None:
+    case = SimpleNamespace(generation_strategy="boundary", input="1+" * 249 + "1\n", generator_seed=3)
+
+    assert _boundary_evidence([case], 500).actual_value == 499
+
+
+def groq_provider(monkeypatch, respond):
+    monkeypatch.setattr(
+        ai_test_generation,
+        "secure_http_client",
+        lambda timeout: httpx.Client(transport=httpx.MockTransport(respond)),
+    )
+    return GroqAiBlueprintProvider("openai/gpt-oss-120b")
+
+
+def test_blueprint_request_fits_the_free_plan_budget(monkeypatch) -> None:
+    sent = {}
+
+    def respond(request):
+        sent.update(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"finish_reason": "length", "message": {"content": ""}}]})
+
+    with pytest.raises(AiHiddenTestError, match="cut off"):
+        groq_provider(monkeypatch, respond).create_blueprint("key", {})
+
+    assert sent["max_completion_tokens"] == MAX_BLUEPRINT_TOKENS < 8_000
+    assert sent["reasoning_effort"] == "low"
+
+
+def test_blueprint_failure_reports_the_provider_reason(monkeypatch) -> None:
+    provider = groq_provider(
+        monkeypatch, lambda request: httpx.Response(413, json={"error": {"message": "Request too large"}})
+    )
+
+    with pytest.raises(AiProviderUnavailable, match="HTTP 413: Request too large"):
+        provider.create_blueprint("key", {})

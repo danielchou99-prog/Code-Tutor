@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import base64
 from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
 import shutil
@@ -20,6 +20,8 @@ TIMEOUT_MARKER = "__CODE_TUTOR_TIMEOUT__"
 TRUNCATED_MARKER = "__CODE_TUTOR_TRUNCATED__"
 MEMORY_LIMIT_MARKER = "__CODE_TUTOR_MEMORY_LIMIT__"
 PEAK_MEMORY_MARKER = "__CODE_TUTOR_PEAK_MEMORY_KB__="
+SUPERVISOR_PATH = Path(__file__).with_name("sandbox_supervisor.py")
+SUPERVISOR_MEMORY_MB = 64
 
 
 class CompilerUnavailable(RuntimeError):
@@ -163,6 +165,25 @@ class DockerCompiler:
                 "Docker Engine is unavailable. Check the Docker service and service-account permissions."
             )
 
+        run_timeout = max(
+            0.1,
+            (time_limit_ms / 1000)
+            if time_limit_ms is not None
+            else self.settings.run_timeout_seconds,
+        )
+        memory_limit = max(16, memory_limit_mb or 512)
+        # Hidden inputs travel over stdin so they never exist as files the program can open.
+        job = json.dumps(
+            {
+                "language": language,
+                "inputs": list(stdins),
+                "compile_timeout": self.settings.compile_timeout_seconds,
+                "run_timeout": run_timeout,
+                "output_limit": self.settings.max_output_bytes,
+                "memory_limit_kb": memory_limit * 1024,
+            }
+        )
+
         started_at = time.perf_counter()
         container_name = self._new_container_name("batch")
         with tempfile.TemporaryDirectory(prefix="code-tutor-batch-") as temp_directory:
@@ -176,33 +197,16 @@ class DockerCompiler:
                 source_directory,
                 source_files,
             )
-            input_directory = source_directory / ".batch-inputs"
-            input_directory.mkdir()
-            for index, stdin in enumerate(stdins):
-                (input_directory / f"{index:03d}.txt").write_text(
-                    stdin, encoding="utf-8", newline="\n"
-                )
-            if os.name != "nt":
-                input_directory.chmod(0o755)
-                for input_file in input_directory.iterdir():
-                    input_file.chmod(0o644)
 
             command = self._docker_batch_command(
                 source_directory,
-                language,
                 container_name=container_name,
-                time_limit_ms=time_limit_ms,
-                memory_limit_mb=memory_limit_mb,
-            )
-            run_timeout = max(
-                0.1,
-                (time_limit_ms / 1000)
-                if time_limit_ms is not None
-                else self.settings.run_timeout_seconds,
+                memory_limit_mb=memory_limit,
             )
             try:
                 completed = subprocess.run(
                     command,
+                    input=job,
                     capture_output=True,
                     check=False,
                     text=True,
@@ -210,7 +214,7 @@ class DockerCompiler:
                     errors="replace",
                     timeout=(
                         self.settings.compile_timeout_seconds
-                        + run_timeout * len(stdins)
+                        + (run_timeout + 0.5) * len(stdins)
                         + 10
                     ),
                 )
@@ -342,70 +346,19 @@ exit "$run_status"
     def _docker_batch_command(
         self,
         source_directory: Path,
-        language: str,
         *,
         container_name: str | None = None,
-        time_limit_ms: int | None = None,
         memory_limit_mb: int | None = None,
     ) -> list[str]:
-        output_limit = self.settings.max_output_bytes
-        run_timeout = max(
-            0.1,
-            (time_limit_ms / 1000) if time_limit_ms is not None else self.settings.run_timeout_seconds,
-        )
-        memory_limit = max(16, memory_limit_mb or 512)
-        if language == "python":
-            compile_script = f'''timeout --signal=KILL {self.settings.compile_timeout_seconds}s env PYTHONPYCACHEPREFIX=/tmp/pycache python3 -m py_compile /source/*.py 2>/tmp/compile.err
-compile_status=$?
-runner="python3 -B /source/main.py"'''
-        else:
-            compile_script = f'''timeout --signal=KILL {self.settings.compile_timeout_seconds}s g++ /source/*.cpp -std=c++20 -O2 -pipe -Wall -Wextra -o /tmp/program 2>/tmp/compile.err
-compile_status=$?
-runner="/tmp/program"'''
-        script = f"""
-set -u
-{compile_script}
-if [ "$compile_status" -ne 0 ]; then
-  echo {COMPILE_ERROR_MARKER} >&2
-  if [ "$compile_status" -eq 124 ] || [ "$compile_status" -eq 137 ]; then
-    echo "Compilation exceeded the time limit." >&2
-  fi
-  head -c {output_limit} /tmp/compile.err >&2
-  exit 1
-fi
-
-for input_file in /source/.batch-inputs/*.txt; do
-  timeout --signal=TERM --kill-after=1s {run_timeout}s /usr/bin/time -f %M -o /tmp/memory_kb bash -lc "$runner" < "$input_file" > /tmp/stdout 2>/tmp/stderr
-  run_status=$?
-  stdout_size=$(wc -c < /tmp/stdout)
-  stderr_size=$(wc -c < /tmp/stderr)
-  truncated=0
-  if [ "$stdout_size" -gt {output_limit} ] || [ "$stderr_size" -gt {output_limit} ]; then
-    truncated=1
-  fi
-  if [ "$run_status" -eq 124 ]; then
-    result_status=timeout
-  elif [ "$run_status" -eq 137 ]; then
-    result_status=memory_limit
-  elif [ "$truncated" -eq 1 ]; then
-    result_status=output_limit
-  elif [ "$run_status" -eq 0 ]; then
-    result_status=accepted
-  else
-    result_status=runtime_error
-  fi
-  stdout_b64=$(head -c {output_limit} /tmp/stdout | base64 -w 0)
-  stderr_b64=$(head -c {output_limit} /tmp/stderr | base64 -w 0)
-  peak_memory_kb=$(tail -n 1 /tmp/memory_kb 2>/dev/null | tr -cd '0-9')
-  if [ -z "$peak_memory_kb" ]; then peak_memory_kb=0; fi
-  printf '%s\\t%s\\t%s\\t%s\\t%s\\t%s\\n' "$result_status" "$run_status" "$truncated" "$peak_memory_kb" "$stdout_b64" "$stderr_b64"
-done
-""".strip()
+        # The supervisor holds every input in memory, so the container gets some head
+        # room; the problem's own limit is enforced on each run's measured peak.
+        memory_limit = max(16, memory_limit_mb or 512) + SUPERVISOR_MEMORY_MB
         command = [
             self.settings.docker_binary,
             "run",
             "--rm",
             "--init",
+            "-i",
             "--network",
             "none",
             "--memory",
@@ -419,18 +372,24 @@ done
             "--read-only",
             "--cap-drop",
             "ALL",
+            # Only what the supervisor needs to hand each run over to nobody.
+            "--cap-add",
+            "SETUID",
+            "--cap-add",
+            "SETGID",
             "--security-opt",
             "no-new-privileges",
             "--user",
-            "65534:65534",
+            "0:0",
             "--tmpfs",
             "/tmp:rw,exec,nosuid,size=64m",
             "--mount",
             f"type=bind,source={source_directory.resolve()},target=/source,readonly",
             self.settings.compiler_image,
-            "bash",
-            "-lc",
-            script,
+            "python3",
+            "-I",
+            "-c",
+            SUPERVISOR_PATH.read_text(encoding="utf-8"),
         ]
         if container_name:
             command[3:3] = ["--name", container_name]
@@ -547,56 +506,37 @@ done
         expected_count: int,
         duration_ms: int,
     ) -> list[RunResponse]:
-        stderr = completed.stderr.strip()
-        average_duration = max(0, round(duration_ms / expected_count))
-        if COMPILE_ERROR_MARKER in stderr:
-            compile_error = stderr.replace(COMPILE_ERROR_MARKER, "").strip()
-            return [
-                RunResponse(
-                    status="compile_error",
-                    stderr=compile_error,
-                    exit_code=completed.returncode,
-                    duration_ms=average_duration,
-                )
-                for _ in range(expected_count)
-            ]
         if completed.returncode == 125:
-            raise CompilerUnavailable(stderr or "Docker could not start the compiler container.")
-
-        rows = completed.stdout.splitlines()
-        if completed.returncode != 0 or len(rows) != expected_count:
+            raise CompilerUnavailable(completed.stderr.strip() or "Docker could not start the compiler container.")
+        if completed.returncode != 0:
             raise CompilerUnavailable("The Docker batch compiler returned an incomplete result.")
-        responses: list[RunResponse] = []
-        for row in rows:
-            parts = row.split("\t")
-            if len(parts) != 6:
-                raise CompilerUnavailable("The Docker batch compiler returned invalid data.")
-            run_status, exit_code, truncated, peak_memory, stdout_b64, stderr_b64 = parts
-            if run_status not in {
-                "accepted",
-                "runtime_error",
-                "timeout",
-                "memory_limit",
-                "output_limit",
-            }:
-                raise CompilerUnavailable(
-                    "The Docker batch compiler returned an unknown status."
-                )
-            try:
-                stdout = base64.b64decode(stdout_b64).decode("utf-8", errors="replace")
-                run_stderr = base64.b64decode(stderr_b64).decode("utf-8", errors="replace")
-                peak_memory_kb = max(0, int(peak_memory))
-            except (ValueError, TypeError) as error:
-                raise CompilerUnavailable("The Docker batch compiler returned corrupt output.") from error
-            responses.append(
+        try:
+            report = json.loads(completed.stdout)
+            compile_error = report["compile_error"]
+            if compile_error is not None:
+                return [
+                    RunResponse(
+                        status="compile_error",
+                        stderr=str(compile_error["stderr"]).strip(),
+                        exit_code=compile_error["exit_code"],
+                        duration_ms=max(0, round(duration_ms / expected_count)),
+                    )
+                    for _ in range(expected_count)
+                ]
+            responses = [
                 RunResponse(
-                    status=run_status,  # type: ignore[arg-type]
-                    stdout=stdout,
-                    stderr=run_stderr.strip(),
-                    exit_code=None if run_status == "timeout" else int(exit_code),
-                    duration_ms=average_duration,
-                    truncated=truncated == "1",
-                    peak_memory_kb=peak_memory_kb,
+                    status=row["status"],
+                    stdout=row["stdout"],
+                    stderr=row["stderr"].strip(),
+                    exit_code=row["exit_code"],
+                    duration_ms=row["duration_ms"],
+                    truncated=row["truncated"],
+                    peak_memory_kb=row["peak_memory_kb"],
                 )
-            )
+                for row in report["results"]
+            ]
+        except (ValueError, KeyError, TypeError, AttributeError) as error:
+            raise CompilerUnavailable("The Docker batch compiler returned invalid data.") from error
+        if len(responses) != expected_count:
+            raise CompilerUnavailable("The Docker batch compiler returned an incomplete result.")
         return responses
