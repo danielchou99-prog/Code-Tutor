@@ -313,11 +313,14 @@ class HiddenTestGenerationService:
 
         outputs: list[str] = []
         for seed, result in zip(seeds, results, strict=True):
+            # Checked first: a program stopped for printing too much also reports an error.
+            if result.truncated:
+                raise TestGenerationError(
+                    f"{label} exceeded the {self.max_case_bytes // 1024} KB output limit for seed {seed}."
+                )
             if result.status != "accepted":
                 detail = result.stderr[:500].strip() or result.status
                 raise TestGenerationError(f"{label} failed for seed {seed}: {detail}")
-            if result.truncated:
-                raise TestGenerationError(f"{label} exceeded the output limit for seed {seed}.")
             if require_output and not result.stdout.strip():
                 raise TestGenerationError(f"{label} produced no output for seed {seed}.")
             outputs.append(result.stdout)
