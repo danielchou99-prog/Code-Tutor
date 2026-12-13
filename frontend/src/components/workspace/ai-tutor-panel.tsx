@@ -320,6 +320,7 @@ export function AiTutorPanel({ code, compact = false, errorOutput, judgeSummary 
         {messages.length === 0 ? (
           <div className="rounded-2xl rounded-tl-md border border-white/8 bg-white/[0.035] p-4">
             <p className="text-xs leading-5 text-slate-300">{greeting}</p>
+            <p className="mt-2 text-[10px] leading-4 text-slate-500">{t("aiDataNotice")}</p>
           </div>
         ) : (
           <div className="space-y-3">
