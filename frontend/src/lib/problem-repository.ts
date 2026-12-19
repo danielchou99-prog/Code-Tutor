@@ -40,7 +40,8 @@ type ProblemIdAliasRow = { old_id: string; new_id: string };
 
 export type ProblemLoadResult = {
   problems: Problem[];
-  source: "supabase" | "fallback";
+  /** "error" means the database could not be read; the list is then empty, never the built-in samples. */
+  source: "supabase" | "fallback" | "error";
   idAliases: Record<string, string>;
 };
 
@@ -51,6 +52,17 @@ function statusByProblem(submissions: SubmissionRow[]): Map<string, ProblemStatu
     if (statuses.get(submission.problem_id) !== "solved") statuses.set(submission.problem_id, nextStatus);
   }
   return statuses;
+}
+
+let rememberedList: { userId: string | undefined; problems: Problem[] } | null = null;
+
+/** The list loaded earlier in this browser tab, so switching back to it does not start from nothing. */
+export function getRememberedProblems(userId: string | undefined): Problem[] | null {
+  return rememberedList && rememberedList.userId === userId ? rememberedList.problems : null;
+}
+
+export function rememberProblems(userId: string | undefined, problems: Problem[]): void {
+  rememberedList = { userId, problems };
 }
 
 export async function loadProblems(): Promise<ProblemLoadResult> {
@@ -69,7 +81,7 @@ export async function loadProblems(): Promise<ProblemLoadResult> {
       supabase.from("problems").select("id,apcs_level").eq("published", true),
     ]);
     const firstError = [problemResult.error, tagResult.error, linkResult.error, sampleResult.error, groupResult.error].find(Boolean);
-    if (firstError || !problemResult.data?.length) throw firstError ?? new Error("No published problems were returned.");
+    if (firstError || !problemResult.data) throw firstError ?? new Error("The problem list was not returned.");
 
     let submissions: SubmissionRow[] = [];
     if (userResult.data.user) {
@@ -129,6 +141,6 @@ export async function loadProblems(): Promise<ProblemLoadResult> {
       })),
     };
   } catch {
-    return { problems: fallbackProblems, source: "fallback", idAliases: {} };
+    return { problems: [], source: "error", idAliases: {} };
   }
 }

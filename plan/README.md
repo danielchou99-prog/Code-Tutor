@@ -38,4 +38,4 @@
 - [新專案預設 Hello world! 計畫](default-hello-world.md)：新建專案與訪客工作區的預設程式統一為輸出 Hello world!。
 - [AI 導師升級計畫](ai-tutor-upgrade.md)：程式碼複製、引導／講解／解答模式、平台免費額度與更換供應商（第一階段實作中）。
 - [AI 平台免費額度計畫](ai-platform-quota.md)：使用者免金鑰的每日免費次數、Groq 與 Cloudflare 備援、額度資料庫（已上線，Groq 單一供應商）。
-- [批量出題計畫](problem-batch-authoring.md)：分批撰寫原創題目、沙箱自動檢查、匯入為草稿，不需操作 Supabase（待確認，尚未動工）。
+- [批量出題計畫](problem-batch-authoring.md)：分批撰寫原創題目、沙箱自動檢查、匯入為草稿，不需操作 Supabase（工具與 3 題草稿已完成，等待審題）。

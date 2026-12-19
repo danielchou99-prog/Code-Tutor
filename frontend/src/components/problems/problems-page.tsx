@@ -6,9 +6,9 @@ import { useAuth } from "@/lib/auth-context";
 import { useLanguage } from "@/lib/language-context";
 import { loadPageState, pageStateKey, savePageState } from "@/lib/page-state";
 import { migrateLocalProblemCodeDraft } from "@/lib/problem-code-drafts";
-import { loadProblems } from "@/lib/problem-repository";
+import { getRememberedProblems, loadProblems, rememberProblems } from "@/lib/problem-repository";
 
-import { getProblemTagLabel, type Problem, type ProblemDifficulty, type ProblemStatus, type ProblemTag, problems } from "./problem-data";
+import { getProblemTagLabel, type Problem, type ProblemDifficulty, type ProblemStatus, type ProblemTag } from "./problem-data";
 import { ProblemSolverPage } from "./problem-solver-page";
 
 const hashtagPattern = /#[^\s#]+/gu;
@@ -42,7 +42,9 @@ export function ProblemsPage({ resetListRevision = 0 }: { resetListRevision?: nu
   const zh = language === "zh-Hant";
   const textKey = zh ? "zh" : "en";
   const [selectedProblem, setSelectedProblem] = useState<Problem | null>(null);
-  const [availableProblems, setAvailableProblems] = useState<Problem[]>(problems);
+  const [availableProblems, setAvailableProblems] = useState<Problem[]>(() => getRememberedProblems(user?.id) ?? []);
+  const [loadState, setLoadState] = useState<"loading" | "ready" | "error">(() => getRememberedProblems(user?.id) ? "ready" : "loading");
+  const [reloadCount, setReloadCount] = useState(0);
   const [query, setQuery] = useState("");
   const [difficulty, setDifficulty] = useState<ProblemDifficulty | "all">("all");
   const [apcsLevel, setApcsLevel] = useState<ApcsLevelFilter>("all");
@@ -77,6 +79,10 @@ export function ProblemsPage({ resetListRevision = 0 }: { resetListRevision?: nu
     let cancelled = false;
     void loadProblems().then((result) => {
       if (cancelled) return;
+      if (result.source === "error") {
+        setLoadState("error");
+        return;
+      }
       const storedProblemId = window.localStorage.getItem(selectedProblemStorageKey);
       const replacementId = storedProblemId ? result.idAliases[storedProblemId] : undefined;
       if (storedProblemId && replacementId) {
@@ -84,6 +90,7 @@ export function ProblemsPage({ resetListRevision = 0 }: { resetListRevision?: nu
         window.localStorage.setItem(selectedProblemStorageKey, replacementId);
       }
       setAvailableProblems(result.problems);
+      setLoadState("ready");
       setSelectedProblem((current) => {
         if (!current) return current;
         const currentId = result.idAliases[current.id] ?? current.id;
@@ -91,7 +98,11 @@ export function ProblemsPage({ resetListRevision = 0 }: { resetListRevision?: nu
       });
     });
     return () => { cancelled = true; };
-  }, [user?.id]);
+  }, [reloadCount, user?.id]);
+
+  useEffect(() => {
+    if (loadState === "ready") rememberProblems(user?.id, availableProblems);
+  }, [availableProblems, loadState, user?.id]);
 
   useEffect(() => {
     const restoreTimer = window.setTimeout(() => {
@@ -153,6 +164,9 @@ export function ProblemsPage({ resetListRevision = 0 }: { resetListRevision?: nu
     }} />;
   }
 
+  // Nothing to show yet: the first load is running, or it failed with no earlier list to fall back on.
+  const waiting = availableProblems.length === 0 && loadState !== "ready";
+
   const clearFilters = () => {
     setQuery("");
     setDifficulty("all");
@@ -171,8 +185,8 @@ export function ProblemsPage({ resetListRevision = 0 }: { resetListRevision?: nu
             <p className="mt-3 text-sm leading-6 text-slate-500">{t("searchAndFilterByDifficulty")}</p>
           </div>
           <div className="flex gap-6 text-center">
-            <Metric value={String(availableProblems.length)} label={t("problems2")} />
-            <Metric value={String(availableProblems.filter((problem) => problem.status === "solved").length)} label={t("solved")} />
+            <Metric value={waiting ? "–" : String(availableProblems.length)} label={t("problems2")} />
+            <Metric value={waiting ? "–" : String(availableProblems.filter((problem) => problem.status === "solved").length)} label={t("solved")} />
           </div>
         </div>
 
@@ -208,7 +222,14 @@ export function ProblemsPage({ resetListRevision = 0 }: { resetListRevision?: nu
           <span className="text-[10px] text-slate-600">{t("found", { count: filteredProblems.length })}</span>
         </div>
 
-        {filteredProblems.length ? (
+        {waiting ? (
+          <div className="mt-3 rounded-2xl border border-dashed border-white/10 py-16 text-center" role={loadState === "error" ? "alert" : "status"}>
+            <p className="text-sm font-semibold text-slate-300">{loadState === "error" ? t("couldNotLoadProblems") : t("loadingProblems")}</p>
+            {loadState === "error" ? (
+              <button type="button" onClick={() => { setLoadState("loading"); setReloadCount((count) => count + 1); }} className="mt-4 text-xs text-cyan-300 hover:text-cyan-200">{t("reloadProblems")}</button>
+            ) : null}
+          </div>
+        ) : filteredProblems.length ? (
           <div className="mt-4 grid grid-cols-1 gap-x-3 gap-y-5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
             {filteredProblems.map((problem) => <ProblemCard key={problem.id} problem={problem} textKey={textKey} onOpen={() => {
               window.localStorage.setItem(selectedProblemStorageKey, problem.id);
